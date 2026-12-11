@@ -901,6 +901,36 @@ html.hui.hui-loading body {
 
 /* --- Course Folders & Toolbar --- */
 
+.hui .hui-course-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hui .hui-course-sources .hui-course-source {
+  min-height: 76px;
+  padding: 12px;
+  white-space: normal;
+}
+
+.hui .hui-content .hui-course-source[aria-pressed="true"],
+.hui .hui-content .hui-course-status button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--hui-accent) 60%, var(--hui-line));
+  background: var(--hui-icon-bg);
+}
+
+.hui .hui-course-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hui .hui-content .hui-course-status button {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
 .hui .hui-folder-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2210,6 +2240,21 @@ html.hui.hui-loading body {
 }
 
 @media (max-width: 540px) {
+  .hui .hui-course-sources {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .hui .hui-content .hui-course-sources .hui-course-source {
+    align-items: flex-start;
+    padding: 8px;
+    font-size: 13px;
+  }
+
+  .hui .hui-course-source .hui-folder-mark {
+    display: none;
+  }
+
   .hui .hui-newgrid,
   .hui .hui-dashboard-grid,
   .hui .hui-folder-grid,

@@ -552,15 +552,6 @@
     if (desc) content.append(el('p', '', desc));
   }
 
-  function searchBox(placeholder) {
-    const input = el('input');
-    input.type = 'search';
-    input.placeholder = placeholder;
-    input.setAttribute('aria-label', placeholder);
-    content.append(input);
-    return input;
-  }
-
   function courseCardLabel(name) {
     const lowered = name.toLowerCase();
     if (/практик/.test(lowered)) return 'ПРАКТИКА';
@@ -756,30 +747,83 @@
   function renderCourses() {
     const favoritesMode = view === 'favorites';
     header(favoritesMode ? 'Избранное' : 'Мои курсы', '');
-    const summary = el('p', '', `${courses.size} курсов из твоего аккаунта Moodle`);
-    content.append(summary);
+    const own = el('section', 'hui-own-courses');
+    own.id = 'hui-own-courses';
+    const guide = favoritesMode ? null : createGuideCourses();
+    const sources = new Map();
+    if (guide) {
+      guide.panel.id = 'hui-guide-courses';
+      const navigation = el('div', 'hui-course-sources');
+      navigation.setAttribute('role', 'group');
+      navigation.setAttribute('aria-label', 'Разделы курсов');
+      for (const [id, symbol, title, description] of [
+        ['own', 'courses', 'Все мои курсы', 'Курсы из твоего аккаунта Moodle'],
+        ['personal', 'schedule', 'Курсы из моего расписания', 'Курсы твоей группы, в том числе без записи в Moodle'],
+        ['catalog', 'search', 'Все курсы из справочника', 'Каталог Moodle с категориями и поиском']
+      ]) {
+        const button = btn('', () => selectSource(id), 'hui-folder-card hui-course-source');
+        const mark = el('span', 'hui-folder-mark');
+        mark.append(icon(symbol));
+        const copy = el('span', 'hui-folder-copy');
+        const label = el('strong', '', title);
+        const detail = el('small', '', description);
+        label.id = `hui-course-source-${id}`;
+        detail.id = `hui-course-source-${id}-description`;
+        copy.append(label, detail);
+        button.append(mark, copy);
+        button.setAttribute('aria-labelledby', label.id);
+        button.setAttribute('aria-describedby', detail.id);
+        button.setAttribute('aria-controls', id === 'own' ? own.id : guide.panel.id);
+        button.setAttribute('aria-pressed', String(id === 'own'));
+        sources.set(id, button);
+        navigation.append(button);
+      }
+      content.append(navigation);
+    }
+    content.append(own);
+    if (guide) content.append(guide.panel);
+    const favoriteSummary = favoritesMode ? el('p', '', `${courses.size} курсов из твоего аккаунта Moodle`) : null;
+    if (favoriteSummary) own.append(favoriteSummary);
 
-    const search = searchBox('Поиск по всем курсам…');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = favoritesMode ? 'Поиск по всем курсам…' : 'Поиск по моим курсам…';
+    search.setAttribute('aria-label', search.placeholder);
+    own.append(search);
     let folders = readStore('courseFolders', []);
     if (!Array.isArray(folders)) folders = [];
     folders = folders.filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string' && Array.isArray(f.courses));
     const persistFolders = () => saveStore('courseFolders', folders);
 
     let activeFolderId = '';
-    let filter = 'active';
+    let filter = favoritesMode ? 'active' : 'all';
+    let source = 'own';
+    let courseFolders = [];
 
-    const statusFilter = el('select', 'hui-course-filter');
+    const statusFilter = favoritesMode ? el('select', 'hui-course-filter') : el('div', 'hui-course-status');
     statusFilter.setAttribute('aria-label', 'Фильтр курсов');
-    const options = [
-      ['active', 'Текущие'],
-      ['completed', 'Пройденные'],
-      ['all', 'Все курсы']
-    ];
-    if (!favoritesMode) options.push(['catalog', 'Все курсы из справочника'], ['personal', 'Ваш курс']);
-    for (const [val, label] of options) {
-      const o = el('option', '', label);
-      o.value = val;
-      statusFilter.append(o);
+    if (favoritesMode) {
+      for (const [value, label] of [['active', 'Текущие'], ['completed', 'Пройденные'], ['all', 'Все курсы']]) {
+        const option = el('option', '', label);
+        option.value = value;
+        statusFilter.append(option);
+      }
+      statusFilter.onchange = () => {
+        filter = statusFilter.value;
+        updateVisibility();
+      };
+    } else {
+      statusFilter.setAttribute('role', 'group');
+      for (const [value, label] of [['all', 'Все'], ['active', 'Текущие'], ['completed', 'Пройденные']]) {
+        const button = btn(label, () => {
+          filter = value;
+          statusFilter.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+          button.setAttribute('aria-pressed', 'true');
+          updateVisibility();
+        });
+        button.setAttribute('aria-pressed', String(filter === value));
+        statusFilter.append(button);
+      }
     }
 
     const toolbar = el('div', 'hui-folder-toolbar');
@@ -787,9 +831,7 @@
     const heading = el('h2');
     const grid = el('div', 'hui-newgrid');
     const emptyEl = el('p', 'hui-empty');
-    content.append(toolbar, folderGrid, heading, grid, emptyEl);
-    const guide = favoritesMode ? null : createGuideCourses();
-    if (guide) content.append(guide.panel);
+    own.append(toolbar, folderGrid, heading, grid, emptyEl);
 
     let tileEntries = []; // [{ tile, course }]
 
@@ -815,18 +857,23 @@
       rebuildView();
     }
 
+    function closeFolder() {
+      activeFolderId = '';
+      search.value = '';
+      rebuildView();
+    }
+
     function updateVisibility() {
       const q = search.value.trim().toLowerCase();
-      const currentFolder = folders.find((f) => f.id === activeFolderId);
+      const currentFolder = courseFolders.find((f) => f.id === activeFolderId);
 
       if (!favoritesMode) {
-        folderGrid.hidden = Boolean(currentFolder || q);
-        heading.textContent = q ? 'Результаты поиска' : currentFolder ? currentFolder.name : 'Курсы без папки';
+        folderGrid.hidden = Boolean(currentFolder || q || !courseFolders.length);
+        heading.textContent = q ? 'Результаты поиска' : currentFolder?.name || 'Курсы';
       } else {
         heading.textContent = 'Избранные курсы';
       }
 
-      const assigned = q || favoritesMode ? null : new Set(folders.flatMap((f) => f.courses));
       let visibleCount = 0;
 
       for (const entry of tileEntries) {
@@ -840,8 +887,8 @@
         let matchesScope = true;
         if (favoritesMode) {
           matchesScope = favorites.has(c.id);
-        } else if (!q) {
-          matchesScope = currentFolder ? currentFolder.courses.includes(c.id) : !assigned.has(c.id);
+        } else if (currentFolder && !q) {
+          matchesScope = currentFolder.courses.includes(c.id);
         }
 
         const show = matchesQuery && matchesStatus && matchesScope;
@@ -851,42 +898,42 @@
 
       emptyEl.hidden = visibleCount > 0;
       if (visibleCount === 0) {
-        emptyEl.textContent = q
+        const folderHasCourses = currentFolder?.courses.some((id) => courses.has(id));
+        emptyEl.textContent = q || (filter !== 'all' && folderHasCourses)
           ? 'Нет подходящих курсов'
           : currentFolder
-            ? 'Папка пуста. Выбери её в списке на карточке любого курса.'
+            ? 'В этой папке пока нет курсов.'
             : 'Здесь пока нет курсов';
       }
     }
 
     function rebuildView() {
-      if (activeFolderId && !folders.some((f) => f.id === activeFolderId)) activeFolderId = '';
+      courseFolders = folders;
+      if (!favoritesMode && folders.length) {
+        const assigned = new Set(folders.flatMap((folder) => folder.courses));
+        const unfiled = [...courses.keys()].filter((id) => !assigned.has(id));
+        courseFolders = [...folders, { id: null, name: 'Без папки', courses: unfiled }];
+      }
+      const currentFolder = courseFolders.find((f) => f.id === activeFolderId);
+      if (!currentFolder) activeFolderId = '';
       toolbar.replaceChildren(statusFilter);
       folderGrid.replaceChildren();
       grid.replaceChildren();
       tileEntries = [];
 
-      const currentFolder = folders.find((f) => f.id === activeFolderId);
-
       if (!favoritesMode) {
         if (currentFolder) {
-          toolbar.append(
-            btn('Все папки', () => {
-              activeFolderId = '';
-              search.value = '';
-              rebuildView();
-            })
-          );
+          toolbar.append(btn('Ко всем курсам', closeFolder));
         }
         const addBtn = btn('', () => editFolder(null), 'hui-folder-add');
         addBtn.append(icon('files'), el('span', '', 'Создать папку'));
         toolbar.append(addBtn);
 
-        if (currentFolder) {
+        if (currentFolder?.id) {
           toolbar.append(
             btn('Переименовать', () => editFolder(currentFolder)),
             btn('Удалить папку', () => {
-              if (confirm(`Удалить папку «${currentFolder.name}»? Курсы останутся в разделе без папки.`)) {
+              if (confirm(`Удалить папку «${currentFolder.name}»? Курсы останутся в списке твоих курсов.`)) {
                 folders = folders.filter((f) => f.id !== currentFolder.id);
                 activeFolderId = '';
                 persistFolders();
@@ -897,7 +944,7 @@
         }
 
         if (!currentFolder) {
-          for (const f of folders) {
+          for (const f of courseFolders) {
             const card = btn(
               '',
               () => {
@@ -977,23 +1024,26 @@
       updateVisibility();
     }
 
-    statusFilter.onchange = () => {
-      filter = statusFilter.value;
-      const guideMode = filter === 'catalog' || filter === 'personal';
-      for (const element of [summary, search, folderGrid, heading, grid, emptyEl]) element.hidden = guideMode;
-      for (const button of toolbar.querySelectorAll('button')) button.hidden = guideMode;
-      if (guide) guide.panel.hidden = !guideMode;
-      if (guideMode) guide.show(filter);
+    function selectSource(next) {
+      if (next === source) {
+        if (next === 'own' && activeFolderId !== '') closeFolder();
+        return;
+      }
+      source = next;
+      for (const [id, button] of sources) button.setAttribute('aria-pressed', String(id === source));
+      own.hidden = source !== 'own';
+      guide.panel.hidden = !own.hidden;
+      if (own.hidden) guide.show(source);
       else {
-        guide?.hide();
+        guide.hide();
         rebuildView();
       }
-    };
+    }
     search.oninput = updateVisibility;
 
     refreshCourseView = () => {
-      summary.textContent = `${courses.size} курсов из твоего аккаунта Moodle`;
-      if (guide && !guide.panel.hidden) guide.refresh();
+      if (favoriteSummary) favoriteSummary.textContent = `${courses.size} курсов из твоего аккаунта Moodle`;
+      if (own.hidden) guide.refresh();
       else rebuildView();
     };
     rebuildView();
@@ -1072,6 +1122,7 @@
 
     const current = generation;
     const catalogCache = new Map();
+    let catalogUrl = catalogRoot;
     let requestId = 0;
     let data = null;
     let mode = '';
@@ -1112,6 +1163,7 @@
     }
 
     async function openCatalog(url) {
+      catalogUrl = url;
       const isCurrent = reset();
       rootButton.hidden = url.href === catalogRoot.href;
       message.textContent = 'Загружаем каталог Moodle…';
@@ -1195,10 +1247,8 @@
       catalog.hidden = mode !== 'catalog';
       personalSearch.hidden = true;
       if (mode === 'catalog') {
-        query.value = '';
-        openCatalog(catalogRoot);
+        openCatalog(catalogUrl);
       } else {
-        personalSearch.value = '';
         openPersonal();
       }
     }
