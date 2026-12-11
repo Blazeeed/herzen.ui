@@ -1,0 +1,112 @@
+(() => {
+  'use strict';
+
+  const GUIDE_ORIGIN = 'https://guide.herzen.spb.ru';
+  const SCHEDULE_LINK_HOSTS = new Set(['guide.herzen.spb.ru', 'moodle.herzen.spb.ru', 'atlas.herzen.spb.ru']);
+  const cleanText = (node) => (node?.textContent || '').replace(/\s+/g, ' ').trim();
+
+  function getGroupId(value) {
+    const text = String(value ?? '').trim();
+    if (/^[1-9]\d{0,8}$/.test(text)) return text;
+    try {
+      const url = new URL(text);
+      if (url.origin !== GUIDE_ORIGIN) return '';
+      return url.pathname.match(/^\/schedule\/([1-9]\d{0,8})(?:\/(?:classes|by-dates|credits-practice|exams))?\/?$/)?.[1] || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function getScheduleUrl(groupId, view) {
+    return `${GUIDE_ORIGIN}/schedule/${groupId}/${view}`;
+  }
+
+  function readLine(node) {
+    const text = cleanText(node);
+    const href = node.querySelector('a[href]')?.getAttribute('href');
+    if (href) {
+      try {
+        const url = new URL(href, GUIDE_ORIGIN);
+        if (url.protocol === 'https:' && SCHEDULE_LINK_HOSTS.has(url.hostname) && !url.username && !url.password) {
+          return { text, url: url.href };
+        }
+      } catch {
+        // Keep the label if the link is malformed.
+      }
+    }
+    return { text };
+  }
+
+  function readLesson(node) {
+    const [heading, ...details] = node.children;
+    if (!heading) return null;
+    const title = readLine(heading);
+    if (!title.text) return null;
+    const lines = details.flatMap((section) => {
+      const rows = [...section.querySelectorAll(':scope > .inline-flex.items-center')];
+      return (rows.length ? rows : [section]).map(readLine).filter((line) => line.text);
+    });
+    return { title, lines };
+  }
+
+  function parseSchedule(root) {
+    const groupLabel = [...root.querySelectorAll('span')].find((node) => cleanText(node) === 'Группа:');
+    const group = cleanText(groupLabel?.parentElement).slice(cleanText(groupLabel).length).trim();
+    if (!group) throw Error('Guide group unavailable');
+
+    const sections = new Map();
+    for (const day of root.querySelectorAll('time')) {
+      const list = day.nextElementSibling;
+      if (list?.tagName !== 'OL') continue;
+      const slots = [];
+      for (const entry of list.children) {
+        const [time, lessons] = entry.firstElementChild?.children || [];
+        const timeLabel = cleanText(time);
+        if (!timeLabel || !lessons) continue;
+        const items = [...lessons.children].map(readLesson).filter(Boolean);
+        if (items.length) slots.push({ time: timeLabel, lessons: items });
+      }
+      if (!slots.length) continue;
+      const section = day.parentElement.parentElement;
+      if (!sections.has(section)) sections.set(section, { title: cleanText(section.firstElementChild), days: [] });
+      sections.get(section).days.push({ label: cleanText(day), slots });
+    }
+    return { group, sections: [...sections.values()] };
+  }
+
+  async function requestScheduleMarkup(message) {
+    const response = await chrome.runtime.sendMessage(message);
+    if (typeof response?.html !== 'string') throw Error('Guide schedule unavailable');
+    // Leave the fetched HTML inert and copy only the extracted text and links into the theme.
+    const template = document.createElement('template');
+    template.innerHTML = response.html;
+    return template.content;
+  }
+
+  async function loadSchedule(groupId, view) {
+    const markup = await requestScheduleMarkup({ type: 'hui:read-schedule', groupId, view });
+    return parseSchedule(markup);
+  }
+
+  async function findPersonalGroup() {
+    const markup = await requestScheduleMarkup({ type: 'hui:read-personal-schedule' });
+    let loginRequired = false;
+    for (const anchor of markup.querySelectorAll('a[href]')) {
+      let url;
+      try {
+        url = new URL(anchor.getAttribute('href'), GUIDE_ORIGIN);
+      } catch {
+        continue;
+      }
+      if (url.origin !== GUIDE_ORIGIN) continue;
+      if (url.pathname === '/login') loginRequired = true;
+      if (/^мо[её] расписание$/i.test(cleanText(anchor))) {
+        const groupId = getGroupId(url.href);
+        if (groupId) return { groupId, loginRequired: false };
+      }
+    }
+    return { groupId: '', loginRequired };
+  }
+
+  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, findPersonalGroup };
+})();

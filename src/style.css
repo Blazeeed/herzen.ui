@@ -1111,6 +1111,281 @@ html.hui.hui-loading body {
   margin: 0;
 }
 
+.hui.hui-login body > :not(.hui-login-shell):not(.modal):not([role="dialog"]):not(iframe) {
+  display: none !important;
+}
+
+.hui.hui-login body {
+  margin: 0;
+  padding: 0;
+}
+
+.hui .hui-login-shell {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 20%, var(--hui-hover), var(--hui-bg) 65%);
+}
+
+.hui .hui-login-card {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+  padding: clamp(20px, 6vw, 34px);
+  border: 1px solid var(--hui-line);
+  border-radius: max(var(--hui-radius, 12px), 14px);
+  background: var(--hui-panel);
+  color: var(--hui-text);
+}
+
+.hui .hui-login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hui .hui-login-card h1 {
+  margin: 24px 0 20px;
+  font-size: clamp(1.4rem, 4vw, 1.75rem);
+  line-height: 1.2;
+}
+
+.hui.hui-login .hui-login-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.hui.hui-login .hui-login-form :is(.form-group, .login-form-username, .login-form-password, .login-form-submit) {
+  margin: 0 0 14px;
+  background: transparent !important;
+}
+
+.hui.hui-login .hui-login-form :is(input[name="username"], input[type="password"]) {
+  width: 100%;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 10px 12px !important;
+  background-color: var(--hui-field) !important;
+  color: var(--hui-text) !important;
+  border: 1px solid var(--hui-line) !important;
+}
+
+.hui.hui-login .hui-login-form input:-webkit-autofill {
+  -webkit-text-fill-color: var(--hui-text);
+  caret-color: var(--hui-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--hui-field) inset !important;
+}
+
+.hui.hui-login .hui-login-form :is(button, input)[type="submit"] {
+  width: 100%;
+  min-height: 46px;
+  background: var(--hui-accent) !important;
+  color: var(--hui-button-ink) !important;
+  border: 0 !important;
+  border-radius: 8px;
+  font-weight: 650;
+}
+
+.hui.hui-login .hui-login-form :is(button, input)[type="submit"][aria-busy="true"] {
+  opacity: .72;
+  cursor: progress;
+}
+
+.hui .hui-login-recovery {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: .9em;
+}
+
+.hui .hui-login-card .hui-login-confirmation {
+  display: block !important;
+  position: static !important;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--hui-text);
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+.hui .hui-login-confirmation > :is(h4, .modal-header),
+.hui .hui-login-confirmation .modal-content > .modal-header {
+  display: none;
+}
+
+.hui .hui-login-confirmation :is(.modal-content, .modal-body, .modal-footer) {
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.hui .hui-login-confirmation p {
+  margin: 0 0 18px;
+  color: var(--hui-text);
+  line-height: 1.5;
+}
+
+.hui .hui-login-confirmation .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hui .hui-login-confirmation :is(.singlebutton, form) {
+  margin: 0;
+}
+
+.hui .hui-login-confirmation :is(button, input)[type="submit"] {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+
+.hui .hui-login-confirmation .hui-login-logout :is(button, input)[type="submit"] {
+  background: var(--hui-field) !important;
+  color: var(--hui-text) !important;
+  border: 1px solid var(--hui-line) !important;
+}
+
+.hui .hui-schedule-toolbar [hidden] {
+  display: none !important;
+}
+
+.hui .hui-schedule-toolbar,
+.hui .hui-schedule-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hui .hui-schedule-toolbar {
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-top: 18px;
+}
+
+.hui .hui-schedule-group {
+  font-size: 1.05em;
+  overflow-wrap: anywhere;
+}
+
+.hui .hui-content .hui-schedule-controls button[aria-pressed="true"] {
+  background: var(--hui-icon-bg);
+  border-color: color-mix(in srgb, var(--hui-accent) 44%, var(--hui-line));
+  font-weight: 650;
+}
+
+.hui .hui-schedule-link {
+  padding: 8px 10px;
+  font-size: .9em;
+}
+
+.hui .hui-schedule-group-picker {
+  margin-top: 12px;
+  color: var(--hui-muted);
+}
+
+.hui .hui-schedule-group-picker summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.hui .hui-schedule-group-picker form {
+  margin-top: 8px;
+}
+
+.hui .hui-schedule-group-picker input {
+  width: min(100%, 320px);
+  padding: 8px 12px;
+}
+
+.hui .hui-schedule-message:empty {
+  display: none;
+}
+
+.hui .hui-schedule-section {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.hui .hui-schedule-day {
+  padding: 14px clamp(12px, 3vw, 24px);
+  border: 1px solid var(--hui-line);
+  border-radius: var(--hui-radius, 12px);
+  background: var(--hui-panel);
+}
+
+.hui .hui-schedule-day > :is(h2, h3) {
+  margin: 0;
+  padding-block: 5px 13px;
+  font-size: 1.1em;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.hui .hui-schedule-slot {
+  display: grid;
+  grid-template-columns: minmax(88px, 8em) minmax(0, 1fr);
+  gap: 12px;
+  padding: 13px 0;
+  border-top: 1px solid var(--hui-line);
+}
+
+.hui .hui-schedule-time {
+  justify-self: start;
+  align-self: start;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--hui-icon-bg);
+  color: var(--hui-text);
+  font-size: .88em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hui .hui-schedule-lessons {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hui .hui-schedule-lesson {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hui .hui-schedule-lesson > :first-child {
+  font-weight: 650;
+}
+
+.hui .hui-schedule-detail {
+  display: block;
+  margin-top: 3px;
+  color: var(--hui-muted);
+  font-size: .88em;
+}
+
+@media (max-width: 560px) {
+  .hui .hui-schedule-slot {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
 .hui .hui-settings {
   display: grid;
   gap: 12px;

@@ -3,6 +3,7 @@
 
   const hui = globalThis.__HUI__;
   const parser = globalThis.__HUI_PARSER__;
+  const schedule = globalThis.__HUI_SCHEDULE__;
   if (!hui || !parser || document.getElementById('hui-toggle')) return;
   const pageKind = parser.getPageKind(location.pathname);
   if (pageKind === 'login') return;
@@ -74,6 +75,7 @@
     courses: 'M4 4h16v16H4z M9 4v16',
     favorites: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z',
     tasks: 'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
+    schedule: 'M4 6h16v14H4z M8 4v4 M16 4v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',
     calendar: 'M3 6h18v15H3z M3 10h18 M7 3v6 M17 3v6',
     grades: 'M5 20v-6 M12 20V4 M19 20V9',
     files: 'M3 6h7l2 2h9v12H3z',
@@ -186,6 +188,7 @@
     ['courses', 'Мои курсы'],
     ['favorites', 'Избранное'],
     ['tasks', 'Задания'],
+    ['schedule', 'Расписание'],
     ['calendar', 'Календарь', '/calendar/view.php'],
     ['grades', 'Оценки', '/grade/report/overview/index.php'],
     ['files', 'Личные файлы', '/user/files.php'],
@@ -544,7 +547,8 @@
     const topRight = el('div', 'hui-topline-right');
     topRight.append(link('Домой', '/my/#hui-dashboard', 'hui-pill-link'));
     top.append(topLeft, topRight);
-    content.append(top, el('h1', '', title), el('p', '', desc));
+    content.append(top, el('h1', '', title));
+    if (desc) content.append(el('p', '', desc));
   }
 
   function searchBox(placeholder) {
@@ -1117,6 +1121,177 @@
     else msg.textContent = 'Нажми «Сканировать курсы», чтобы получить актуальные данные.';
   }
 
+  const scheduleCache = new Map();
+
+  function renderSchedule() {
+    header('Расписание', '');
+    if (!schedule) {
+      content.append(link('Открыть справочник Герцена', 'https://guide.herzen.spb.ru/schedule'));
+      return;
+    }
+
+    let groupId = schedule.getGroupId(readStore('scheduleGroup', ''));
+    let mode = 'classes';
+    let requestId = 0;
+    const current = generation;
+    const toolbar = el('div', 'hui-schedule-toolbar');
+    const groupLabel = el('strong', 'hui-schedule-group');
+    const links = el('div', 'hui-schedule-controls');
+    const weekly = btn('По дням недели', () => selectMode('classes'));
+    const dated = btn('По датам', () => selectMode('by-dates'));
+    const original = link('В справочнике ↗', '', 'hui-schedule-link');
+    const credits = link('Зачёты и практики ↗', '', 'hui-schedule-link');
+    const exams = link('Экзамены ↗', '', 'hui-schedule-link');
+    const signIn = link('Войти в справочник ↗', 'https://guide.herzen.spb.ru/login', 'hui-schedule-link');
+    const personal = btn('Моё расписание', selectPersonalGroup);
+    for (const anchor of [original, credits, exams, signIn]) {
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+    }
+    links.append(weekly, dated, original, credits, exams);
+    toolbar.append(groupLabel, personal, links, signIn);
+    signIn.hidden = true;
+    links.hidden = true;
+
+    const changeGroup = el('details', 'hui-schedule-group-picker');
+    const form = el('form', 'hui-schedule-controls');
+    const input = el('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.value = groupId;
+    input.setAttribute('aria-label', 'Номер группы или ссылка на расписание');
+    const submit = el('button', '', 'Показать');
+    submit.type = 'submit';
+    const directory = link('Найти группу в справочнике ↗', 'https://guide.herzen.spb.ru/schedule', 'hui-schedule-link');
+    directory.target = '_blank';
+    directory.rel = 'noopener noreferrer';
+    form.append(input, submit, directory);
+    changeGroup.append(el('summary', '', 'Сменить группу'), form);
+    const status = el('p', 'hui-schedule-message');
+    status.setAttribute('role', 'status');
+    const results = el('div', 'hui-schedule-results');
+    content.append(toolbar, changeGroup, status, results);
+
+    function drawSchedule(data) {
+      groupLabel.textContent = data.group;
+      status.textContent = data.sections.length ? '' : 'В этом разделе пока нет занятий.';
+      for (const { title, days } of data.sections) {
+        const section = el('section', 'hui-schedule-section');
+        if (data.sections.length > 1 && title) section.append(el('h2', '', title));
+        for (const day of days) {
+          const card = el('article', 'hui-schedule-day');
+          card.append(el(data.sections.length > 1 ? 'h3' : 'h2', '', day.label));
+          for (const slot of day.slots) {
+            const row = el('div', 'hui-schedule-slot');
+            const lessons = el('ul', 'hui-schedule-lessons');
+            for (const lesson of slot.lessons) {
+              const item = el('li', 'hui-schedule-lesson');
+              item.append(lesson.title.url ? link(lesson.title.text, lesson.title.url) : el('strong', '', lesson.title.text));
+              for (const line of lesson.lines) {
+                item.append(line.url ? link(line.text, line.url, 'hui-schedule-detail') :
+                  el('span', 'hui-schedule-detail', line.text));
+              }
+              lessons.append(item);
+            }
+            row.append(el('strong', 'hui-schedule-time', slot.time), lessons);
+            card.append(row);
+          }
+          section.append(card);
+        }
+        results.append(section);
+      }
+    }
+
+    async function selectMode(nextMode) {
+      if (!groupId) return;
+      mode = nextMode;
+      links.hidden = false;
+      signIn.hidden = true;
+      weekly.setAttribute('aria-pressed', String(mode === 'classes'));
+      dated.setAttribute('aria-pressed', String(mode === 'by-dates'));
+      original.href = schedule.getScheduleUrl(groupId, mode);
+      credits.href = schedule.getScheduleUrl(groupId, 'credits-practice');
+      exams.href = schedule.getScheduleUrl(groupId, 'exams');
+      results.replaceChildren();
+      const request = ++requestId;
+      const key = groupId + ':' + mode;
+      const cached = scheduleCache.get(key);
+      if (cached?.data && Date.now() - cached.checkedAt < 120000) {
+        drawSchedule(cached.data);
+        return;
+      }
+      status.textContent = 'Загружаем расписание…';
+      const pending = cached?.pending || schedule.loadSchedule(groupId, mode).then((data) => {
+        scheduleCache.set(key, { data, checkedAt: Date.now() });
+        return data;
+      }, (error) => {
+        scheduleCache.delete(key);
+        throw error;
+      });
+      if (!cached?.pending) scheduleCache.set(key, { pending });
+      try {
+        const data = await pending;
+        if (request === requestId && current === generation) drawSchedule(data);
+      } catch {
+        if (request === requestId && current === generation) {
+          status.textContent = 'Не удалось загрузить расписание. Можно повторить или открыть справочник.';
+        }
+      }
+    }
+
+    async function selectPersonalGroup() {
+      const request = ++requestId;
+      personal.disabled = true;
+      signIn.hidden = true;
+      status.textContent = 'Ищем личное расписание…';
+      try {
+        const found = await schedule.findPersonalGroup();
+        if (request !== requestId || current !== generation) return;
+        if (!found.groupId) {
+          signIn.hidden = !found.loginRequired;
+          status.textContent = found.loginRequired
+            ? 'Войди в справочник и снова нажми «Моё расписание».'
+            : 'В справочнике нет ссылки на твою группу. Можно выбрать её вручную.';
+          return;
+        }
+        groupId = found.groupId;
+        input.value = groupId;
+        saveStore('scheduleGroup', '');
+        groupLabel.textContent = 'Группа ' + groupId;
+        await selectMode(mode);
+      } catch {
+        if (request === requestId && current === generation) {
+          status.textContent = 'Не удалось получить личное расписание. Можно повторить или выбрать группу вручную.';
+        }
+      } finally {
+        personal.disabled = false;
+      }
+    }
+
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const nextGroup = schedule.getGroupId(input.value);
+      if (!nextGroup) {
+        input.setCustomValidity('Введи номер группы или вставь ссылку на её расписание.');
+        input.reportValidity();
+        return;
+      }
+      groupId = nextGroup;
+      input.value = groupId;
+      groupLabel.textContent = 'Группа ' + groupId;
+      saveStore('scheduleGroup', groupId);
+      changeGroup.open = false;
+      selectMode(mode);
+    };
+    input.oninput = () => input.setCustomValidity('');
+    if (groupId) {
+      groupLabel.textContent = 'Группа ' + groupId;
+      selectMode(mode);
+    } else {
+      selectPersonalGroup();
+    }
+  }
+
   function renderNotes() {
     header('Заметки', 'Личные записи хранятся только в этом браузере.');
     let notes = readStore('notes', []);
@@ -1295,12 +1470,13 @@
     activeTaskTiming = null;
     generation++;
     view = location.hash.replace('#hui-', '') || 'dashboard';
-    if (!['dashboard', 'courses', 'favorites', 'tasks', 'notes', 'settings'].includes(view)) {
+    if (!['dashboard', 'courses', 'favorites', 'tasks', 'schedule', 'notes', 'settings'].includes(view)) {
       view = 'courses';
     }
     fillSide(side, view);
     if (view === 'dashboard') renderDashboard();
     else if (view === 'tasks') renderTasks();
+    else if (view === 'schedule') renderSchedule();
     else if (view === 'notes') renderNotes();
     else if (view === 'settings') renderSettings();
     else renderCourses();
@@ -1321,7 +1497,7 @@
     root.classList.add('hui-ready');
     window.addEventListener('hashchange', render);
 
-    if (courses.size > 0) {
+    if (courses.size > 0 || location.hash === '#hui-schedule') {
       render();
     } else {
       view = location.hash.replace('#hui-', '') || 'dashboard';
@@ -1344,7 +1520,7 @@
           streamObserver.disconnect();
           streamObserver = null;
           saveStore('coursesCache', [...courses.values()]);
-          render();
+          if (view !== 'schedule') render();
         }
       });
       streamObserver.observe(document.body, { childList: true, subtree: true });
@@ -1371,7 +1547,7 @@
       const fresh = parser.extractCourses(document, location.href);
 
       if (!fresh.size) {
-        if (!courses.size) {
+        if (!courses.size && view !== 'schedule') {
           workspace.remove();
           if (toggleBtn) {
             toggleBtn.remove();
@@ -1390,7 +1566,7 @@
 
       if (listChanged || !earlySynced) {
         // Avoid discarding unsaved form input if the user is already editing notes/settings
-        if (view !== 'notes' && view !== 'settings') {
+        if (!['notes', 'settings', 'schedule'].includes(view)) {
           render();
         } else if (metaChanged) {
           fillSide(side, view);

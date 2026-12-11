@@ -4,6 +4,10 @@
   "version": "1.0.0",
   "description": "Локальный редизайн Moodle Герцена",
   "permissions": [],
+  "host_permissions": ["https://guide.herzen.spb.ru/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [
@@ -14,7 +18,9 @@
       ],
       "js": [
         "shared.js",
+        "login.js",
         "parser.js",
+        "schedule.js",
         "preload.js",
         "main.js"
       ],
