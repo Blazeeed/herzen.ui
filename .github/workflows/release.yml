@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package extension
+        run: |
+          mkdir -p dist
+          (cd src && zip -r "../dist/herzen-ui-${GITHUB_REF_NAME}.zip" .)
+          cp "dist/herzen-ui-${GITHUB_REF_NAME}.zip" dist/herzen-ui.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/herzen-ui-${GITHUB_REF_NAME}.zip
+            dist/herzen-ui.zip
+          generate_release_notes: true

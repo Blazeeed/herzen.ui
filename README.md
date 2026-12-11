@@ -8,15 +8,15 @@
 
 ## Скачать стабильную версию
 
-**herzen.ui 1.0.0 — Stable Release**
+**herzen.ui — Releases**
 
-[![Скачать herzen.ui 1.0](https://img.shields.io/badge/Скачать-herzen.ui%201.0.0-8ac44b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Blazeeed/herzen.ui/raw/refs/heads/main/versions/herzen-ui-v1.0-release.zip)
+[![Скачать herzen.ui](https://img.shields.io/badge/Скачать-GitHub%20Releases-8ac44b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Blazeeed/herzen.ui/releases/latest)
 
-[Скачать ZIP напрямую](https://github.com/Blazeeed/herzen.ui/raw/refs/heads/main/versions/herzen-ui-v1.0-release.zip) · [Предыдущие версии](versions/) · [История изменений](CHANGELOG.md)
+[Последний релиз](https://github.com/Blazeeed/herzen.ui/releases/latest) · [Все версии и изменения](https://github.com/Blazeeed/herzen.ui/releases) · [Исходный код (`src/`)](src/)
 
-Chrome / Edge · ZIP · Фирменная иконка hz
+Chrome / Edge / Vivaldi · MV3 · Фирменная иконка hz
 
-После скачивания распакуйте архив и следуйте [инструкции установки](#установка).
+Скачайте архив из последнего релиза и следуйте [инструкции установки](#установка).
 
 ## О проекте
 
@@ -33,15 +33,13 @@ herzen.ui — неофициальное браузерное расширени
 
 ## Установка
 
-После получения ZIP-сборки:
-
-1. Распакуйте архив.
-2. Откройте `chrome://extensions/` в Chrome или `edge://extensions/` в Edge.
+1. Скачайте и распакуйте ZIP-архив из [последнего релиза](https://github.com/Blazeeed/herzen.ui/releases/latest) (или клонируйте репозиторий и используйте папку `src/`).
+2. Откройте страницу расширений: `chrome://extensions/`, `edge://extensions/` или `vivaldi://extensions/`.
 3. Включите режим разработчика.
 4. Нажмите «Загрузить распакованное расширение» и выберите папку с `manifest.json`.
 5. Откройте [Moodle Герцена](https://moodle.herzen.spb.ru/my/) и авторизуйтесь как обычно.
 
-Для обновления отключите старую сборку, загрузите новую и обновите страницу Moodle.
+Для обновления замените файлы из нового релиза (или обновите репозиторий) и нажмите кнопку обновления на карточке расширения.
 
 ## Как это работает
 
@@ -51,9 +49,9 @@ Manifest V3, JavaScript и CSS. Расширение работает на moodl
 
 Настройки, папки, заметки и личные отметки хранятся в localStorage сайта в текущем браузере и не синхронизируются между устройствами. Не храните в заметках пароли или секреты. Личные отметки не меняют официальный статус обучения. Сканирование не охватывает все типы активности; неизвестный статус не означает задолженность. Статистика отражает найденные задания, а не полный прогресс обучения. На нестандартных страницах возможны ошибки оформления; перед важной отправкой работы при необходимости переключитесь на оригинальный Moodle.
 
-## История и обратная связь
+## Обратная связь
 
-История разработки: CHANGELOG.md.
+Список изменений каждой версии публикуется в [Releases](https://github.com/Blazeeed/herzen.ui/releases).
 
 Сообщайте об ошибках в [Issues](https://github.com/Blazeeed/herzen.ui/issues). Укажите версию, браузер, страницу Moodle и описание проблемы. Перед публикацией скриншотов скройте персональные данные.
 
