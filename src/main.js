@@ -1136,22 +1136,39 @@
     const current = generation;
     const toolbar = el('div', 'hui-schedule-toolbar');
     const groupLabel = el('strong', 'hui-schedule-group');
-    const links = el('div', 'hui-schedule-controls');
-    const weekly = btn('По дням недели', () => selectMode('classes'));
-    const dated = btn('По датам', () => selectMode('by-dates'));
-    const original = link('В справочнике ↗', '', 'hui-schedule-link');
-    const credits = link('Зачёты и практики ↗', '', 'hui-schedule-link');
-    const exams = link('Экзамены ↗', '', 'hui-schedule-link');
-    const signIn = link('Войти в справочник ↗', 'https://guide.herzen.spb.ru/login', 'hui-schedule-link');
-    const personal = btn('Моё расписание', selectPersonalGroup);
-    for (const anchor of [original, credits, exams, signIn]) {
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-    }
-    links.append(weekly, dated, original, credits, exams);
-    toolbar.append(groupLabel, personal, links, signIn);
+    const controls = el('div', 'hui-schedule-controls');
+    const views = new Map([
+      ['classes', 'По дням недели'],
+      ['by-dates', 'По датам'],
+      ['credits-practice', 'Зачёты и практики'],
+      ['exams', 'Экзамены']
+    ].map(([view, label]) => [view, btn(label, () => selectMode(view))]));
+    const original = link('В справочнике ↗', '', 'hui-schedule-link hui-schedule-original');
+    const personal = btn('Моё расписание', () => selectPersonalGroup());
+    original.target = '_blank';
+    original.rel = 'noopener noreferrer';
+    controls.append(...views.values());
+    toolbar.append(groupLabel, personal, controls, original);
+    controls.hidden = true;
+    original.hidden = true;
+
+    const signIn = el('form', 'hui-schedule-controls hui-schedule-login');
+    signIn.method = 'post';
     signIn.hidden = true;
-    links.hidden = true;
+    const usernameLabel = el('label', '', 'Логин');
+    const username = el('input');
+    username.autocomplete = 'username';
+    username.required = true;
+    usernameLabel.append(username);
+    const passwordLabel = el('label', '', 'Пароль');
+    const password = el('input');
+    password.type = 'password';
+    password.autocomplete = 'current-password';
+    password.required = true;
+    passwordLabel.append(password);
+    const signInButton = el('button', '', 'Войти в справочник');
+    signInButton.type = 'submit';
+    signIn.append(usernameLabel, passwordLabel, signInButton);
 
     const changeGroup = el('details', 'hui-schedule-group-picker');
     const form = el('form', 'hui-schedule-controls');
@@ -1170,17 +1187,18 @@
     const status = el('p', 'hui-schedule-message');
     status.setAttribute('role', 'status');
     const results = el('div', 'hui-schedule-results');
-    content.append(toolbar, changeGroup, status, results);
+    content.append(toolbar, changeGroup, status, signIn, results);
 
     function drawSchedule(data) {
       groupLabel.textContent = data.group;
-      status.textContent = data.sections.length ? '' : 'В этом разделе пока нет занятий.';
+      status.textContent = data.sections.length ? '' : 'В этом разделе пока нет записей.';
+      const showSectionTitles = data.sections.length > 1 || mode === 'credits-practice';
       for (const { title, days } of data.sections) {
         const section = el('section', 'hui-schedule-section');
-        if (data.sections.length > 1 && title) section.append(el('h2', '', title));
+        if (showSectionTitles && title) section.append(el('h2', '', title));
         for (const day of days) {
           const card = el('article', 'hui-schedule-day');
-          card.append(el(data.sections.length > 1 ? 'h3' : 'h2', '', day.label));
+          card.append(el(showSectionTitles && title ? 'h3' : 'h2', '', day.label));
           for (const slot of day.slots) {
             const row = el('div', 'hui-schedule-slot');
             const lessons = el('ul', 'hui-schedule-lessons');
@@ -1193,7 +1211,8 @@
               }
               lessons.append(item);
             }
-            row.append(el('strong', 'hui-schedule-time', slot.time), lessons);
+            if (slot.time) row.append(el('strong', 'hui-schedule-time', slot.time));
+            row.append(lessons);
             card.append(row);
           }
           section.append(card);
@@ -1205,13 +1224,14 @@
     async function selectMode(nextMode) {
       if (!groupId) return;
       mode = nextMode;
-      links.hidden = false;
+      controls.hidden = false;
+      original.hidden = false;
       signIn.hidden = true;
-      weekly.setAttribute('aria-pressed', String(mode === 'classes'));
-      dated.setAttribute('aria-pressed', String(mode === 'by-dates'));
+      password.value = '';
+      for (const [view, button] of views) {
+        button.setAttribute('aria-pressed', String(view === mode));
+      }
       original.href = schedule.getScheduleUrl(groupId, mode);
-      credits.href = schedule.getScheduleUrl(groupId, 'credits-practice');
-      exams.href = schedule.getScheduleUrl(groupId, 'exams');
       results.replaceChildren();
       const request = ++requestId;
       const key = groupId + ':' + mode;
@@ -1239,18 +1259,28 @@
       }
     }
 
-    async function selectPersonalGroup() {
+    async function selectPersonalGroup(credentials) {
       const request = ++requestId;
       personal.disabled = true;
-      signIn.hidden = true;
-      status.textContent = 'Ищем личное расписание…';
+      signInButton.disabled = true;
+      status.textContent = credentials ? 'Входим в справочник…' : 'Ищем личное расписание…';
       try {
+        if (credentials) {
+          const signedIn = await schedule.loginGuide(credentials);
+          if (request !== requestId || current !== generation) return;
+          if (!signedIn) {
+            status.textContent = 'Не удалось войти в справочник. Проверь логин и пароль и попробуй ещё раз.';
+            return;
+          }
+          status.textContent = 'Ищем личное расписание…';
+        }
         const found = await schedule.findPersonalGroup();
         if (request !== requestId || current !== generation) return;
+        signIn.hidden = !found.loginRequired;
+        if (signIn.hidden) password.value = '';
         if (!found.groupId) {
-          signIn.hidden = !found.loginRequired;
           status.textContent = found.loginRequired
-            ? 'Войди в справочник и снова нажми «Моё расписание».'
+            ? (credentials ? 'Справочник снова запросил вход. Попробуй ещё раз.' : 'Войди в справочник, чтобы увидеть своё расписание.')
             : 'В справочнике нет ссылки на твою группу. Можно выбрать её вручную.';
           return;
         }
@@ -1265,8 +1295,24 @@
         }
       } finally {
         personal.disabled = false;
+        signInButton.disabled = false;
       }
     }
+
+    signIn.onsubmit = (event) => {
+      event.preventDefault();
+      if (signIn.hidden || signInButton.disabled) return;
+      const login = username.value.trim();
+      if (!login) {
+        username.setCustomValidity('Введи логин.');
+        username.reportValidity();
+        return;
+      }
+      const credentials = { username: login, password: password.value };
+      password.value = '';
+      selectPersonalGroup(credentials);
+    };
+    username.oninput = () => username.setCustomValidity('');
 
     form.onsubmit = (event) => {
       event.preventDefault();

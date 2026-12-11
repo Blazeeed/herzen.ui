@@ -1258,7 +1258,8 @@ html.hui.hui-loading body {
   border: 1px solid var(--hui-line) !important;
 }
 
-.hui .hui-schedule-toolbar [hidden] {
+.hui .hui-schedule-toolbar [hidden],
+.hui .hui-schedule-login[hidden] {
   display: none !important;
 }
 
@@ -1292,6 +1293,10 @@ html.hui.hui-loading body {
   font-size: .9em;
 }
 
+.hui .hui-schedule-original {
+  margin-inline-start: auto;
+}
+
 .hui .hui-schedule-group-picker {
   margin-top: 12px;
   color: var(--hui-muted);
@@ -1309,6 +1314,35 @@ html.hui.hui-loading body {
 .hui .hui-schedule-group-picker input {
   width: min(100%, 320px);
   padding: 8px 12px;
+}
+
+.hui .hui-schedule-login {
+  align-items: flex-end;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.hui .hui-schedule-login label {
+  display: grid;
+  gap: 6px;
+  flex: 0 1 200px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+
+.hui .hui-content .hui-schedule-login :is(input, button) {
+  box-sizing: border-box;
+  min-height: 44px;
+  margin: 0 !important;
+  font: inherit;
+  line-height: 1.4;
+}
+
+.hui .hui-schedule-login input {
+  display: block;
+  width: 100%;
+  padding: 10px 12px !important;
 }
 
 .hui .hui-schedule-message:empty {
@@ -1361,6 +1395,10 @@ html.hui.hui-loading body {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.hui .hui-schedule-lessons:only-child {
+  grid-column: 1 / -1;
 }
 
 .hui .hui-schedule-lesson {

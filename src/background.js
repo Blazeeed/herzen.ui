@@ -1,6 +1,6 @@
 const MOODLE_ORIGIN = 'https://moodle.herzen.spb.ru';
 const GUIDE_ORIGIN = 'https://guide.herzen.spb.ru';
-const SCHEDULE_VIEWS = new Set(['classes', 'by-dates']);
+const SCHEDULE_VIEWS = new Set(['classes', 'by-dates', 'credits-practice', 'exams']);
 const GUIDE_TIMEOUT_MS = 12000;
 const GUIDE_LOGIN_TIMEOUT_MS = 8000;
 

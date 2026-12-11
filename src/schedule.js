@@ -49,21 +49,25 @@
     return { title, lines };
   }
 
-  function parseSchedule(root) {
+  function parseSchedule(root, view) {
     const groupLabel = [...root.querySelectorAll('span')].find((node) => cleanText(node) === 'Группа:');
     const group = cleanText(groupLabel?.parentElement).slice(cleanText(groupLabel).length).trim();
     if (!group) throw Error('Guide group unavailable');
 
+    const assessmentView = view === 'credits-practice' || view === 'exams';
     const sections = new Map();
     for (const day of root.querySelectorAll('time')) {
       const list = day.nextElementSibling;
       if (list?.tagName !== 'OL') continue;
       const slots = [];
       for (const entry of list.children) {
-        const [time, lessons] = entry.firstElementChild?.children || [];
-        const timeLabel = cleanText(time);
-        if (!timeLabel || !lessons) continue;
-        const items = [...lessons.children].map(readLesson).filter(Boolean);
+        const columns = [...(entry.firstElementChild?.children || [])];
+        // Practices can omit the time column. Credits and exams use one lesson block per row.
+        const hasTimeColumn = !assessmentView || columns[0]?.classList.contains('text-lg');
+        const timeLabel = cleanText(hasTimeColumn ? columns.shift() : null);
+        if (!assessmentView && !timeLabel) continue;
+        const lessons = assessmentView ? columns : [...(columns[0]?.children || [])];
+        const items = lessons.map(readLesson).filter(Boolean);
         if (items.length) slots.push({ time: timeLabel, lessons: items });
       }
       if (!slots.length) continue;
@@ -85,7 +89,12 @@
 
   async function loadSchedule(groupId, view) {
     const markup = await requestScheduleMarkup({ type: 'hui:read-schedule', groupId, view });
-    return parseSchedule(markup);
+    return parseSchedule(markup, view);
+  }
+
+  async function loginGuide({ username, password }) {
+    const response = await chrome.runtime.sendMessage({ type: 'hui:guide-login', username, password });
+    return response?.ok === true;
   }
 
   async function findPersonalGroup() {
@@ -108,5 +117,5 @@
     return { groupId: '', loginRequired };
   }
 
-  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, findPersonalGroup };
+  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, findPersonalGroup, loginGuide };
 })();
