@@ -13,9 +13,18 @@
         "style.css"
       ],
       "js": [
+        "preload.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://moodle.herzen.spb.ru/*"
+      ],
+      "js": [
         "main.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_end"
     }
   ],
   "icons": {

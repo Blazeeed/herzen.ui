@@ -337,3 +337,7 @@
 .hui .hui-content select{height:auto!important;line-height:1.4!important;font-family:inherit;font-size:var(--hui-font,15px);vertical-align:middle}
 .hui .hui-content :is(.hui-settings,.hui-tools) select{min-height:40px;padding:8px 12px}
 .hui .hui-content .hui-folder-controls select{font-size:12px;min-height:36px;padding:5px 8px}
+
+/* Prevent FOUC before main.js finishes building workspace / inner layout */
+html.hui{background:var(--hui-bg)!important}
+html.hui.hui-loading body{opacity:0!important;pointer-events:none!important}

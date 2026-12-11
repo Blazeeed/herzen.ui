@@ -3,11 +3,12 @@
 if(document.getElementById('hui-toggle')||location.pathname.startsWith('/login/')) return;
 
 const root=document.documentElement;
+function clearPreload(){root.classList.remove('hui','hui-light','hui-compact','hui-no-motion','hui-no-colors','hui-inner','hui-loading');root.dataset.huiMounted='1'}
 const native=document.querySelector('#region-main');
 const path=location.pathname;
 const home=/^\/my\/?$/.test(path);
 const nav=document.querySelector('.block_navigation');
-if(!native && !home) return;
+if(!native && !home){clearPreload();return;}
 
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem('hui:'+k))??f}catch{return f}};
 const save=(k,v)=>{try{localStorage.setItem('hui:'+k,JSON.stringify(v))}catch{}};
@@ -180,7 +181,7 @@ function enhanceNative(){
 }
 
 if(!home){
-  if(!native) return;
+  if(!native){clearPreload();return;}
   const panel=el('aside','hui-course-side');
   const active=path.startsWith('/grade/')?'grades':path.startsWith('/calendar/')?'calendar':path.startsWith('/user/files')?'files':'courses';
   fillSide(panel,active);
@@ -223,11 +224,13 @@ if(!home){
   root.classList.add('hui-inner');
   enhanceNative();
   if(path==='/course/view.php') root.classList.add('hui-course-view');
+  root.classList.remove('hui-loading');
+  root.dataset.huiMounted='1';
   return;
 }
 
 courses=extract(document);
-if(!courses.size) return;
+if(!courses.size){clearPreload();return;}
 document.body.append(workspace);
 root.classList.add('hui-ready');
 
@@ -480,4 +483,6 @@ function render(){
 }
 window.addEventListener('hashchange',render);
 render();
+root.classList.remove('hui-loading');
+root.dataset.huiMounted='1';
 })();
