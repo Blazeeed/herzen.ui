@@ -2,7 +2,10 @@
   'use strict';
 
   const hui = globalThis.__HUI__;
-  if (!hui || document.getElementById('hui-toggle') || hui.isLoginPage()) return;
+  const parser = globalThis.__HUI_PARSER__;
+  if (!hui || !parser || document.getElementById('hui-toggle')) return;
+  const pageKind = parser.getPageKind(location.pathname);
+  if (pageKind === 'login') return;
 
   const {
     VERSION,
@@ -11,17 +14,12 @@
     saveStore,
     getSettings,
     applyTheme,
-    clearPreload,
-    isHomePage
+    clearPreload
   } = hui;
 
   const root = document.documentElement;
-  const path = location.pathname;
-  const home = isHomePage();
 
   // --- Helpers ---
-
-  const cleanText = (text) => (text || '').replace(/\s+/g, ' ').trim();
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -165,15 +163,9 @@
     return m && typeof m === 'object' ? { ...defaultMeta, ...m } : { ...defaultMeta };
   })();
 
-  function readSiteMeta(doc) {
-    const logoSrc = (doc.querySelector('#logo img, .logo img, .headermain img, header img, .navbar img') || {}).src || '';
-    const uniTitle = cleanText(doc.querySelector('.headermain, .site-name, .logo')?.textContent) || defaultMeta.uniTitle;
-    const profileUrl = doc.querySelector('.usermenu a[href*="/user/profile.php"], a[href*="/user/profile.php"]')?.href || '';
-    return { logoSrc, uniTitle, profileUrl };
-  }
-
   function updateSiteMetaFromDoc(doc) {
-    const fresh = readSiteMeta(doc);
+    const fresh = parser.readSiteMeta(doc);
+    fresh.uniTitle ||= defaultMeta.uniTitle;
     const changed =
       fresh.logoSrc !== siteMeta.logoSrc ||
       fresh.uniTitle !== siteMeta.uniTitle ||
@@ -315,22 +307,6 @@
 
   // --- Course Extraction & Network Fetching ---
 
-  function extractCourses(doc) {
-    const map = new Map();
-    for (const a of doc.querySelectorAll('.block_navigation a[href], .drawer a[href], .block_myoverview a[href]')) {
-      try {
-        const u = new URL(a.getAttribute('href'), location.origin);
-        const id = u.searchParams.get('id');
-        if (u.origin !== location.origin || u.pathname !== '/course/view.php' || !id) continue;
-        const name = cleanText(a.title || a.textContent);
-        if (name && !map.has(id)) map.set(id, { id, name, url: u.href });
-      } catch {
-        // Ignore malformed links
-      }
-    }
-    return map;
-  }
-
   function coursesEqual(a, b) {
     if (a.size !== b.size) return false;
     for (const [id, item] of a) {
@@ -340,31 +316,12 @@
     return true;
   }
 
-  async function fetchDocument(url) {
-    const u = new URL(url, location.origin);
-    if (u.origin !== location.origin) throw Error('Внешняя ссылка');
-    const res = await fetch(u, { credentials: 'same-origin', signal: AbortSignal.timeout(20000) });
-    if (!res.ok || new URL(res.url).pathname.startsWith('/login/')) throw Error('Нет доступа');
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    if (doc.querySelector('form#login, form[action*="/login/index.php"] input[type=password]')) {
-      throw Error('Требуется вход');
-    }
-    return doc;
-  }
-
   // --- Inner Page Enhancement ---
 
-  const MOD_TYPE_RE = /\/mod\/([^/?#]+)/;
-
   function decorateActivity(row) {
-    const a = [...row.querySelectorAll('a[href*="/mod/"]')].find(
-      (x) => x.querySelector('.instancename') || x.matches('.aalink') || x.closest('.activityinstance')
-    );
-    if (!a) return;
-
-    const match = MOD_TYPE_RE.exec(a.getAttribute('href') || '');
-    const type = match ? match[1] : '';
-    const isUpload = type === 'assign' || type === 'assignment' || type === 'workshop';
+    const activity = parser.inspectActivity(row);
+    if (!activity) return;
+    const { link: a, type, isUpload, legacyIcons } = activity;
 
     if (!a.classList.contains('hui-resource-link')) {
       const mark = el('span', 'hui-resource-icon ' + (isUpload ? 'hui-upload-icon' : 'hui-open-icon'));
@@ -373,98 +330,48 @@
       a.classList.add('hui-resource-link');
     }
 
-    // Legacy themes place their icon outside the activity link or inline as an img.
-    for (const old of row.querySelectorAll(
-      '.activityiconcontainer,.modicon,img.activityicon,.activity-icon,.activityicon,.activityinstance > img,.aalink > img'
-    )) {
-      if (!old.contains(a) && !old.closest('.hui-resource-icon')) {
-        old.classList.add('hui-legacy-icon');
-      }
+    for (const old of legacyIcons) {
+      if (!old.closest('.hui-resource-icon')) old.classList.add('hui-legacy-icon');
     }
     row.classList.add('hui-decorated');
   }
 
-  function updateSectionArrowState(section, toggleEl) {
-    const parent = toggleEl.closest('[aria-expanded]');
-    const state = parent?.getAttribute('aria-expanded');
-    const collapsed =
-      state === 'false' ||
-      ((state === null || state === undefined) &&
-        (/\b(collapsed|closed)\b/.test(toggleEl.className + ' ' + section.className) ||
-          section.querySelector('.content > ul.section')?.hidden === true));
-    toggleEl.classList.toggle('hui-arrow-closed', Boolean(collapsed));
-  }
-
   function decorateSection(section) {
-    const heading = section.querySelector('.sectionname,.section-title,.section-title-text,.sectionhead,h3,h2');
+    const { heading, control, arrows } = parser.inspectSection(section);
     if (heading) heading.classList.add('hui-section-heading-native');
-
-    const control = [
-      ...section.querySelectorAll('.toggle,.section-toggler,.section-toggle,[data-toggle="collapse"],[aria-expanded]')
-    ].find(
-      (t) =>
-        !t.closest('li.activity') &&
-        (t.matches('a,button,[role=button]') || t.hasAttribute('onclick') || t.hasAttribute('data-toggle'))
-    );
     if (control) control.classList.add('hui-section-control');
 
-    // Legacy themes may put the arrow on a non-button span inside the clickable heading.
-    for (const t of section.querySelectorAll('.toggle,.section-toggler,.section-toggle,.hui-section-control')) {
-      if (
-        t.closest('li.activity') ||
-        t.closest('li.section') !== section ||
-        t.querySelector('h2,h3,h4,.sectionname,.section-title') ||
-        t.textContent.replace(/[\s▾▸▼▶▴▿⌄⌃]/g, '').trim()
-      ) {
-        continue;
-      }
-      if (t.querySelector('.toggle,.section-toggler,.section-toggle')) continue;
-      t.classList.add('hui-arrow-box');
-      updateSectionArrowState(section, t);
+    for (const { element, collapsed } of arrows) {
+      element.classList.add('hui-arrow-box');
+      element.classList.toggle('hui-arrow-closed', collapsed);
     }
   }
 
   function buildBreadcrumb(native) {
+    const { trail: crumbs, currentTitle } = parser.parseBreadcrumbs(document, native, location.href);
     let trail = native.querySelector('.hui-breadcrumb');
     if (!trail) {
-      const breadcrumb = document.querySelector('.breadcrumb, .breadcrumb-nav');
       trail = el('nav', 'hui-breadcrumb');
       trail.setAttribute('aria-label', 'Путь навигации');
       trail.append(link('Главная', '/my/#hui-dashboard'), icon('chevron'), link('Мои курсы', '/my/#hui-courses'));
 
-      if (breadcrumb) {
-        for (const a of breadcrumb.querySelectorAll('a[href]')) {
-          try {
-            const u = new URL(a.href, location.href);
-            const name = cleanText(a.title || a.textContent);
-            if (!name || u.origin !== location.origin || ['/', '/my/', '/my', '/course/index.php'].includes(u.pathname)) {
-              continue;
-            }
-            trail.append(icon('chevron'), link(name, u.href));
-          } catch {
-            // Ignore malformed breadcrumb URLs
-          }
-        }
+      for (const crumb of crumbs) {
+        trail.append(icon('chevron'), link(crumb.name, crumb.url));
       }
       native.prepend(trail);
     }
 
-    if (!trail.querySelector('.hui-crumb-current')) {
-      const breadcrumb = document.querySelector('.breadcrumb, .breadcrumb-nav');
-      const last = breadcrumb?.querySelector('li:last-child');
-      const title = cleanText(last?.textContent || native.querySelector('h2,h1')?.textContent || '');
-      if (title && title !== trail.lastElementChild?.textContent) {
-        trail.append(icon('chevron'), el('span', 'hui-crumb-current', title));
-      }
+    if (!trail.querySelector('.hui-crumb-current') && currentTitle && currentTitle !== trail.lastElementChild?.textContent) {
+      trail.append(icon('chevron'), el('span', 'hui-crumb-current', currentTitle));
     }
   }
 
   function enhanceNative(native) {
     const decoratePending = () => {
-      for (const row of native.querySelectorAll('.course-content li.activity:not(.hui-decorated)')) {
-        decorateActivity(row);
+      for (const row of parser.findActivities(native)) {
+        if (!row.classList.contains('hui-decorated')) decorateActivity(row);
       }
-      for (const section of native.querySelectorAll('.course-content li.section')) {
+      for (const section of parser.findSections(native)) {
         decorateSection(section);
       }
     };
@@ -478,7 +385,7 @@
     const observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
         if (m.type === 'attributes') {
-          const sec = m.target.closest?.('li.section');
+          const sec = parser.findSectionFromTarget(m.target);
           if (sec) dirtySections.add(sec);
           continue;
         }
@@ -523,36 +430,29 @@
     // Remove previous dynamic extras if re-populating on DOMContentLoaded
     for (const node of panel.querySelectorAll('.hui-dynamic-extra')) node.remove();
 
-    const crumbs = [...document.querySelectorAll('.breadcrumb a, .breadcrumb-nav a')];
-    const course = crumbs.find((a) => a.href.includes('/course/view.php'));
+    const course = parser.readCurrentCourse(document);
     if (course) {
       const label = el('div', 'hui-course-label hui-dynamic-extra', 'ТЕКУЩИЙ КУРС');
-      const title = cleanText(course.textContent);
-      const current = link(title, course.href, 'hui-current-course hui-dynamic-extra');
-      current.title = title;
+      const current = link(course.name, course.url, 'hui-current-course hui-dynamic-extra');
+      current.title = course.name;
       panel.append(label, current);
     }
 
-    if (path === '/course/view.php') {
-      const sections = [...native.querySelectorAll('.course-content li.section')];
+    if (pageKind === 'course') {
+      const sections = parser.findSections(native);
       if (sections.length) {
         panel.append(el('div', 'hui-course-label hui-dynamic-extra', 'РАЗДЕЛЫ'));
-        for (const [i, s] of sections.entries()) {
-          const h = s.querySelector('.sectionname,.section-title,h3,h2');
-          if (!h) continue;
-          if (!s.id) s.id = 'hui-section-' + i;
-          panel.append(link(cleanText(h.textContent), '#' + s.id, 'hui-section-link hui-dynamic-extra'));
+        for (const [index, section] of [...sections].entries()) {
+          const title = parser.readSectionTitle(section);
+          if (title === null) continue;
+          if (!section.id) section.id = 'hui-section-' + index;
+          panel.append(link(title, '#' + section.id, 'hui-section-link hui-dynamic-extra'));
         }
       }
     }
 
-    const nav = document.querySelector('.block_navigation');
-    if (nav) {
-      const gradesLink = [...nav.querySelectorAll('a[href]')].find((a) => /\/grade\/report\//.test(a.href));
-      if (gradesLink) {
-        panel.append(link('▥  Оценки курса', gradesLink.href, 'hui-dynamic-extra'));
-      }
-    }
+    const gradesUrl = parser.readCourseGradesUrl(document);
+    if (gradesUrl) panel.append(link('▥  Оценки курса', gradesUrl, 'hui-dynamic-extra'));
   }
 
   function initInnerPage() {
@@ -564,13 +464,7 @@
 
       ensureToggle();
 
-      const active = path.startsWith('/grade/')
-        ? 'grades'
-        : path.startsWith('/calendar/')
-          ? 'calendar'
-          : path.startsWith('/user/files')
-            ? 'files'
-            : 'courses';
+      const active = ['grades', 'calendar', 'files'].includes(pageKind) ? pageKind : 'courses';
 
       const panel = el('aside', 'hui-course-side');
       fillSide(panel, active);
@@ -579,13 +473,13 @@
       const left = el('div', 'hui-course-bar-left');
       left.append(buildBrand(true), link('⌂ Домой', '/my/', 'hui-bar-home'));
       const right = el('div', 'hui-course-bar-right');
-      const pageTitle = el('span', 'hui-bar-page-title', document.title.split(':')[0].trim() || 'Личный кабинет');
+      const pageTitle = el('span', 'hui-bar-page-title', parser.readPageTitle(document) || 'Личный кабинет');
       right.append(pageTitle);
       bar.append(left, right);
 
       document.body.append(panel, bar);
       root.classList.add('hui-inner');
-      if (path === '/course/view.php') root.classList.add('hui-course-view');
+      if (pageKind === 'course') root.classList.add('hui-course-view');
 
       buildBreadcrumb(native);
       enhanceNative(native);
@@ -599,20 +493,20 @@
           const barBrand = left.querySelector('.hui-brand-wrap');
           if (barBrand) barBrand.replaceWith(buildBrand(true));
         }
-        pageTitle.textContent = document.title.split(':')[0].trim() || 'Личный кабинет';
+        pageTitle.textContent = parser.readPageTitle(document) || 'Личный кабинет';
         buildBreadcrumb(native);
         populateInnerSidebarExtras(panel, native);
       });
     };
 
-    const existingNative = document.querySelector('#region-main');
+    const existingNative = parser.getMainContainer(document);
     if (existingNative) {
       mount(existingNative);
       return;
     }
 
     const observer = new MutationObserver(() => {
-      const native = document.querySelector('#region-main');
+      const native = parser.getMainContainer(document);
       if (native) {
         observer.disconnect();
         mount(native);
@@ -622,7 +516,7 @@
 
     onDomReady(() => {
       observer.disconnect();
-      const native = document.querySelector('#region-main');
+      const native = parser.getMainContainer(document);
       if (native) {
         mount(native);
       } else if (!mounted) {
@@ -715,96 +609,22 @@
 
   // --- Assignment Scanning ---
 
-  function assignmentStatus(doc) {
-    let rows = [...doc.querySelectorAll('.submissionstatustable tr, .submissionstatus tr')];
-    if (!rows.length) {
-      rows = [...doc.querySelectorAll('#region-main table tr')];
-    }
-    let status = '';
-    let due = '';
-    for (const r of rows) {
-      const cells = r.querySelectorAll('th,td');
-      if (cells.length < 2) continue;
-      const k = cells[0].textContent.trim().toLowerCase();
-      const v = cleanText(cells[1].textContent);
-      if (/статус.*(ответ|отправ|сдач)|submission status/.test(k)) status = v;
-      if (/срок сдачи|срок выполнения|последний срок|due date/.test(k)) due = v;
-    }
-    let kind = 'unknown';
-    if (/не (отправ|предостав|сдан)|нет (ответ|попыт)|no (submission|attempt)|not submitted|черновик|draft/i.test(status)) {
-      kind = 'pending';
-    } else if (/отправлен|предоставлен|submitted|сдано/i.test(status)) {
-      kind = 'submitted';
-    }
-    return { status, due, kind };
-  }
-
-  async function pool(items, concurrency, fn) {
-    let index = 0;
-    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-      while (index < items.length) {
-        const item = items[index++];
-        await fn(item);
-      }
-    });
-    await Promise.all(workers);
-  }
-
-  async function scanCourses(progress) {
-    const entries = new Map();
-    let fail = 0;
-    let done = 0;
-    const courseList = [...courses.values()];
-
-    await pool(courseList, 5, async (c) => {
-      try {
-        const doc = await fetchDocument(c.url);
-        for (const a of doc.querySelectorAll('#region-main a[href*="/mod/assign/view.php"]')) {
-          try {
-            const u = new URL(a.getAttribute('href'), location.origin);
-            const id = u.searchParams.get('id');
-            if (!id || u.origin !== location.origin || entries.has(id)) continue;
-            const name = cleanText(a.querySelector('.instancename')?.textContent || a.textContent);
-            if (name) entries.set(id, { id, name, url: u.href, course: c.name });
-          } catch {
-            // Ignore malformed assignment link
-          }
-        }
-      } catch {
-        fail++;
-      } finally {
-        progress(`Курсы: ${++done}/${courseList.length}`);
-      }
-    });
-
-    const list = [...entries.values()];
-    done = 0;
-    await pool(list, 5, async (a) => {
-      try {
-        Object.assign(a, assignmentStatus(await fetchDocument(a.url)));
-      } catch {
-        a.kind = 'unknown';
-        a.status = 'Не удалось прочитать статус';
-      } finally {
-        progress(`Задания: ${++done}/${list.length}`);
-      }
-    });
-
-    const result = { list, fail, time: new Date().toLocaleString('ru-RU') };
-    saveStore('taskCache', result);
-    return result;
-  }
-
   async function triggerScan(buttonEl, msgEl, currentGen, onDone) {
     buttonEl.disabled = true;
     try {
       if (!scanPromise) {
-        scanPromise = scanCourses((text) => {
-          if (generation === currentGen) msgEl.textContent = text;
+        scanPromise = parser.scanAssignments(courses.values(), location.href, ({ phase, done, total }) => {
+          if (generation === currentGen) {
+            const label = phase === 'courses' ? 'Курсы' : 'Задания';
+            msgEl.textContent = label + ': ' + done + '/' + total;
+          }
         })
-          .then((res) => {
-            taskCache = res;
-            return res;
+          .then((result) => {
+            const list = result.list.map(({ statusReadFailed, ...item }) =>
+              statusReadFailed ? { ...item, status: 'Не удалось прочитать статус' } : item
+            );
+            taskCache = { list, fail: result.fail, time: new Date().toLocaleString('ru-RU') };
+            saveStore('taskCache', taskCache);
           })
           .finally(() => {
             scanPromise = null;
@@ -1149,6 +969,7 @@
       ['all', 'Все задания'],
       ['pending', 'Не сдано / черновики'],
       ['submitted', 'Отправлено'],
+      ['graded', 'Оценено'],
       ['unknown', 'Статус неизвестен']
     ]) {
       const o = el('option', '', s);
@@ -1167,12 +988,17 @@
       list.replaceChildren();
       if (!taskCache) return;
       msg.textContent = `Обновлено: ${taskCache.time}. Найдено: ${taskCache.list.length}. Курсов с ошибкой: ${taskCache.fail}.`;
-      const filtered = taskCache.list.filter((a) => select.value === 'all' || a.kind === select.value);
+      const filter = select.value;
+      const filtered = taskCache.list.filter((a) =>
+        filter === 'all' || filter === a.kind || (filter === 'graded' && a.graded)
+      );
       for (const a of filtered) {
         const row = el('article', 'hui-item');
         const body = el('div');
         body.append(link(a.name, a.url), el('small', '', a.course), el('small', '', a.due ? 'Срок: ' + a.due : 'Срок не найден'));
-        row.append(body, el('span', 'hui-status ' + a.kind, a.status || 'Статус неизвестен'));
+        if (a.graded && a.grade) body.append(el('small', '', 'Оценка: ' + a.grade));
+        const statusLabel = a.graded ? 'Оценено' : a.status || 'Статус неизвестен';
+        row.append(body, el('span', 'hui-status ' + a.kind, statusLabel));
         list.append(row);
       }
       if (!list.children.length) list.append(el('p', '', 'Нет заданий в этом фильтре.'));
@@ -1401,7 +1227,7 @@
 
     if (!earlySynced) {
       streamObserver = new MutationObserver(() => {
-        const found = extractCourses(document);
+        const found = parser.extractCourses(document, location.href);
         if (found.size > 0) {
           courses = found;
           earlySynced = true;
@@ -1420,7 +1246,7 @@
         streamObserver = null;
       }
 
-      if (document.querySelector('form#login, form[action*="/login/index.php"] input[type=password]')) {
+      if (parser.isLoginFormPresent(document)) {
         workspace.remove();
         if (toggleBtn) {
           toggleBtn.remove();
@@ -1432,7 +1258,7 @@
       }
 
       const metaChanged = updateSiteMetaFromDoc(document);
-      const fresh = extractCourses(document);
+      const fresh = parser.extractCourses(document, location.href);
 
       if (!fresh.size) {
         if (!courses.size) {
@@ -1468,7 +1294,7 @@
   // --- Bootstrap ---
 
   onBodyReady(() => {
-    if (home) initHomePage();
+    if (pageKind === 'home') initHomePage();
     else initInnerPage();
   });
 })();

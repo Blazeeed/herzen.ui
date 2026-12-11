@@ -101,14 +101,6 @@
     root.dataset.huiMounted = '1';
   }
 
-  function isLoginPage() {
-    return location.pathname.startsWith('/login/');
-  }
-
-  function isHomePage() {
-    return /^\/my\/?$/.test(location.pathname);
-  }
-
   globalThis.__HUI__ = {
     VERSION: '1.0',
     DEFAULTS,
@@ -116,8 +108,6 @@
     saveStore,
     getSettings,
     applyTheme,
-    clearPreload,
-    isLoginPage,
-    isHomePage
+    clearPreload
   };
 })();

@@ -2,7 +2,10 @@
   'use strict';
 
   const hui = globalThis.__HUI__;
-  if (!hui || hui.isLoginPage()) return;
+  const parser = globalThis.__HUI_PARSER__;
+  if (!hui || !parser) return;
+  const pageKind = parser.getPageKind(location.pathname);
+  if (pageKind === 'login') return;
   if (!hui.readStore('enabled', true)) return;
 
   const root = document.documentElement;
@@ -10,7 +13,7 @@
 
   hui.applyTheme(true, settings);
   root.classList.add('hui-loading');
-  if (!hui.isHomePage()) root.classList.add('hui-inner');
+  if (pageKind !== 'home') root.classList.add('hui-inner');
 
   // Safety net in case Moodle never exposes expected DOM containers
   setTimeout(() => {

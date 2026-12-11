@@ -14,6 +14,7 @@
       ],
       "js": [
         "shared.js",
+        "parser.js",
         "preload.js",
         "main.js"
       ],
