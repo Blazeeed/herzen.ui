@@ -873,6 +873,32 @@ html.hui.hui-loading body {
   border-style: dashed;
 }
 
+.hui .hui-tile.hui-course-not-enrolled {
+  --course-color: var(--hui-task-amber);
+  border-color: color-mix(in srgb, var(--course-color) 55%, var(--hui-line));
+  background: color-mix(in srgb, var(--course-color) 8%, var(--hui-panel));
+}
+
+.hui .hui-tile.hui-course-not-enrolled:hover,
+.hui .hui-tile.hui-course-not-enrolled:focus-within {
+  border-color: var(--course-color);
+}
+
+.hui .hui-course-not-enrolled .hui-course-banner {
+  color: var(--course-color);
+  padding-inline-end: 10px;
+}
+
+.hui .hui-content > [hidden],
+.hui .hui-folder-toolbar > [hidden],
+.hui .hui-guide-courses [hidden] {
+  display: none !important;
+}
+
+.hui .hui-guide-courses .hui-newgrid:not(:empty) {
+  margin-top: 12px;
+}
+
 /* --- Course Folders & Toolbar --- */
 
 .hui .hui-folder-toolbar {

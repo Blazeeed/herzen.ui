@@ -61,14 +61,13 @@
     return { logoSrc, uniTitle, profileUrl };
   }
 
-  function extractCourses(doc, baseUrl) {
+  function readCourseLinks(links, baseUrl, origin = new URL(baseUrl).origin) {
     const courses = new Map();
-    const origin = new URL(baseUrl).origin;
-    for (const link of doc.querySelectorAll('.block_navigation a[href], .drawer a[href], .block_myoverview a[href]')) {
+    for (const link of links) {
       try {
-        const url = new URL(link.getAttribute('href'), origin);
+        const url = new URL(link.getAttribute('href'), baseUrl);
         const id = url.searchParams.get('id');
-        if (url.origin !== origin || url.pathname !== '/course/view.php' || !id) continue;
+        if (url.origin !== origin || url.username || url.password || url.pathname !== '/course/view.php' || !id) continue;
         const name = cleanText(link.title || link.textContent);
         if (name && !courses.has(id)) courses.set(id, { id, name, url: url.href });
       } catch {
@@ -76,6 +75,11 @@
       }
     }
     return courses;
+  }
+
+  function extractCourses(doc, baseUrl) {
+    const links = doc.querySelectorAll('.block_navigation a[href], .drawer a[href], .block_myoverview a[href]');
+    return readCourseLinks(links, new URL(baseUrl).origin);
   }
 
   function parseBreadcrumbs(doc, native, baseUrl) {
@@ -190,6 +194,38 @@
     const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
     if (isLoginFormPresent(doc)) throw Error('Moodle login required');
     return doc;
+  }
+
+  async function loadCourseCatalog(url, origin) {
+    const response = await fetchMoodleResponse(url, origin, 'same-origin');
+    if (new URL(response.url).origin !== origin) throw Error('Moodle course catalog unavailable');
+    const template = document.createElement('template');
+    template.innerHTML = await response.text();
+    const main = getMainContainer(template.content);
+    if (!main) throw Error('Moodle course catalog unavailable');
+
+    function catalogLinks(selector) {
+      return [...new Map([...main.querySelectorAll(selector)].flatMap((anchor) => {
+        const href = anchor.getAttribute('href');
+        if (!href || href.startsWith('#')) return [];
+        let target;
+        try {
+          target = new URL(href, response.url);
+        } catch {
+          return [];
+        }
+        if (target.origin !== origin || target.username || target.password ||
+            !['/course/index.php', '/course/search.php'].includes(target.pathname)) return [];
+        const name = cleanText(anchor.textContent);
+        return name ? [[target.href, { name, url: target }]] : [];
+      })).values()];
+    }
+
+    return {
+      courses: readCourseLinks(main.querySelectorAll('.coursename a[href]'), response.url),
+      categories: catalogLinks('.categoryname a[href], .viewmore a[href], a.viewmore[href]'),
+      pages: catalogLinks('.pagination a[href]')
+    };
   }
 
   async function requestMoodle(url, origin, credentials = 'same-origin') {
@@ -487,6 +523,8 @@
     readPageTitle,
     readSiteMeta,
     extractCourses,
+    readCourseLinks,
+    loadCourseCatalog,
     parseBreadcrumbs,
     readCurrentCourse,
     readCourseGradesUrl,

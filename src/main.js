@@ -150,6 +150,7 @@
   let scanPromise = null;
   let taskTimingRequest = null;
   let activeTaskTiming = null;
+  let refreshCourseView = null;
   const taskTimingCache = new Map();
   const TASK_TIMING_MAX_AGE_MS = 3 * 60 * 1000;
 
@@ -570,14 +571,18 @@
 
   const CARD_COLORS = ['#a8bbf5', '#c6f68d', '#e6bc95', '#d4b8ef'];
 
-  function courseTile(c, { onFavoriteToggle, onCompleteToggle } = {}) {
+  function courseTile(c, { onFavoriteToggle, onCompleteToggle, enrolled = true, highlightEnrollment = false } = {}) {
     const tile = el('article', 'hui-tile');
-    tile.style.setProperty('--course-color', CARD_COLORS[(Number(c.id) || 0) % CARD_COLORS.length]);
+    const needsEnrollment = highlightEnrollment && !enrolled;
+    if (needsEnrollment) tile.classList.add('hui-course-not-enrolled');
+    else tile.style.setProperty('--course-color', CARD_COLORS[(Number(c.id) || 0) % CARD_COLORS.length]);
 
     const a = link('', c.url);
     const banner = el('div', 'hui-course-banner');
-    banner.append(icon('courses'), el('span', '', courseCardLabel(c.name)));
+    banner.append(icon('courses'), el('span', '', needsEnrollment ? 'Нет записи в Moodle' : courseCardLabel(c.name)));
     a.append(banner, el('strong', '', c.name), el('small', 'hui-open', 'Открыть курс ↗'));
+    tile.append(a);
+    if (!enrolled) return tile;
 
     const star = btn(
       '',
@@ -611,7 +616,7 @@
     done.setAttribute('aria-pressed', String(isCompleted));
     tile.classList.toggle('hui-completed', isCompleted);
 
-    tile.append(a, star, done);
+    tile.append(star, done);
     return tile;
   }
 
@@ -750,7 +755,9 @@
 
   function renderCourses() {
     const favoritesMode = view === 'favorites';
-    header(favoritesMode ? 'Избранное' : 'Мои курсы', `${courses.size} курсов из твоего аккаунта Moodle`);
+    header(favoritesMode ? 'Избранное' : 'Мои курсы', '');
+    const summary = el('p', '', `${courses.size} курсов из твоего аккаунта Moodle`);
+    content.append(summary);
 
     const search = searchBox('Поиск по всем курсам…');
     let folders = readStore('courseFolders', []);
@@ -762,12 +769,14 @@
     let filter = 'active';
 
     const statusFilter = el('select', 'hui-course-filter');
-    statusFilter.setAttribute('aria-label', 'Статус курса');
-    for (const [val, label] of [
+    statusFilter.setAttribute('aria-label', 'Фильтр курсов');
+    const options = [
       ['active', 'Текущие'],
       ['completed', 'Пройденные'],
       ['all', 'Все курсы']
-    ]) {
+    ];
+    if (!favoritesMode) options.push(['catalog', 'Все курсы из справочника'], ['personal', 'Ваш курс']);
+    for (const [val, label] of options) {
       const o = el('option', '', label);
       o.value = val;
       statusFilter.append(o);
@@ -779,6 +788,8 @@
     const grid = el('div', 'hui-newgrid');
     const emptyEl = el('p', 'hui-empty');
     content.append(toolbar, folderGrid, heading, grid, emptyEl);
+    const guide = favoritesMode ? null : createGuideCourses();
+    if (guide) content.append(guide.panel);
 
     let tileEntries = []; // [{ tile, course }]
 
@@ -968,11 +979,231 @@
 
     statusFilter.onchange = () => {
       filter = statusFilter.value;
-      updateVisibility();
+      const guideMode = filter === 'catalog' || filter === 'personal';
+      for (const element of [summary, search, folderGrid, heading, grid, emptyEl]) element.hidden = guideMode;
+      for (const button of toolbar.querySelectorAll('button')) button.hidden = guideMode;
+      if (guide) guide.panel.hidden = !guideMode;
+      if (guideMode) guide.show(filter);
+      else {
+        guide?.hide();
+        rebuildView();
+      }
     };
     search.oninput = updateVisibility;
 
+    refreshCourseView = () => {
+      summary.textContent = `${courses.size} курсов из твоего аккаунта Moodle`;
+      if (guide && !guide.panel.hidden) guide.refresh();
+      else rebuildView();
+    };
     rebuildView();
+  }
+
+  function createGuideSignIn(onSubmit) {
+    const form = el('form', 'hui-schedule-controls hui-schedule-login');
+    form.method = 'post';
+    form.hidden = true;
+    const usernameLabel = el('label', '', 'Логин');
+    const username = el('input');
+    username.autocomplete = 'username';
+    username.required = true;
+    usernameLabel.append(username);
+    const passwordLabel = el('label', '', 'Пароль');
+    const password = el('input');
+    password.type = 'password';
+    password.autocomplete = 'current-password';
+    password.required = true;
+    passwordLabel.append(password);
+    const submit = el('button', '', 'Войти в справочник');
+    submit.type = 'submit';
+    form.append(usernameLabel, passwordLabel, submit);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (form.hidden || submit.disabled) return;
+      const login = username.value.trim();
+      if (!login) {
+        username.setCustomValidity('Введи логин.');
+        username.reportValidity();
+        return;
+      }
+      const credentials = { username: login, password: password.value };
+      password.value = '';
+      onSubmit(credentials);
+    };
+    username.oninput = () => username.setCustomValidity('');
+    return { form, submit, password };
+  }
+
+  function createGuideCourses() {
+    const panel = el('section', 'hui-guide-courses');
+    panel.hidden = true;
+    const catalogRoot = new URL('/course/index.php', location.origin);
+    const catalog = el('div');
+    const searchForm = el('form', 'hui-schedule-controls');
+    const query = el('input');
+    query.type = 'search';
+    query.placeholder = 'Поиск по каталогу Moodle…';
+    query.setAttribute('aria-label', 'Поиск по каталогу Moodle');
+    const searchButton = el('button', '', 'Найти');
+    searchButton.type = 'submit';
+    const rootButton = btn('Все категории', () => {
+      query.value = '';
+      openCatalog(catalogRoot);
+    });
+    searchForm.append(query, searchButton, rootButton);
+    const categories = el('div', 'hui-folder-toolbar');
+    const pages = el('nav', 'hui-folder-toolbar');
+    pages.setAttribute('aria-label', 'Страницы каталога');
+    catalog.append(searchForm, categories);
+    const message = el('p', 'hui-schedule-message');
+    message.setAttribute('role', 'status');
+    const retry = btn('Повторить', () => {});
+    retry.hidden = true;
+    const personalSearch = el('input');
+    personalSearch.type = 'search';
+    personalSearch.hidden = true;
+    personalSearch.placeholder = 'Поиск по курсам из расписания…';
+    personalSearch.setAttribute('aria-label', 'Поиск по курсам из расписания');
+    const { form: signIn, submit: signInButton, password } = createGuideSignIn(openPersonal);
+    const grid = el('div', 'hui-newgrid');
+    const empty = el('p', 'hui-empty');
+    empty.hidden = true;
+    panel.append(catalog, personalSearch, message, signIn, retry, grid, empty, pages);
+
+    const current = generation;
+    const catalogCache = new Map();
+    let requestId = 0;
+    let data = null;
+    let mode = '';
+
+    function reset() {
+      const request = ++requestId;
+      data = null;
+      grid.replaceChildren();
+      categories.replaceChildren();
+      pages.replaceChildren();
+      categories.hidden = true;
+      pages.hidden = true;
+      empty.hidden = true;
+      retry.hidden = true;
+      return () => request === requestId && current === generation;
+    }
+
+    function refresh() {
+      if (!data) return;
+      const searchText = mode === 'personal' ? personalSearch.value.trim().toLowerCase() : '';
+      const matches = [...data.courses.values()].filter((course) => course.name.toLowerCase().includes(searchText));
+      const tiles = matches.map((course) => {
+        const enrolledCourse = courses.get(course.id);
+        return courseTile(enrolledCourse || course, { enrolled: Boolean(enrolledCourse), highlightEnrollment: mode === 'personal' });
+      });
+      grid.replaceChildren(...tiles);
+      const hasCategories = mode === 'catalog' && data.categories.length > 0;
+      empty.hidden = tiles.length > 0 || hasCategories;
+      empty.textContent = mode === 'personal' && !searchText
+        ? 'В твоём расписании не найдено ссылок на курсы Moodle.'
+        : 'Подходящих курсов нет.';
+    }
+
+    function showError(text, onRetry) {
+      message.textContent = text;
+      retry.onclick = onRetry;
+      retry.hidden = false;
+    }
+
+    async function openCatalog(url) {
+      const isCurrent = reset();
+      rootButton.hidden = url.href === catalogRoot.href;
+      message.textContent = 'Загружаем каталог Moodle…';
+      try {
+        let page = catalogCache.get(url.href);
+        if (!page) {
+          page = await parser.loadCourseCatalog(url, location.origin);
+          catalogCache.set(url.href, page);
+        }
+        if (!isCurrent()) return;
+        data = page;
+        categories.replaceChildren(...page.categories.map((item) => btn(item.name, () => openCatalog(item.url))));
+        pages.replaceChildren(...page.pages.map((item) => btn(item.name, () => openCatalog(item.url))));
+        categories.hidden = !page.categories.length;
+        pages.hidden = !page.pages.length;
+        message.textContent = '';
+        refresh();
+      } catch {
+        if (isCurrent()) showError('Не удалось загрузить каталог Moodle.', () => openCatalog(url));
+      }
+    }
+
+    async function openPersonal(credentials) {
+      const isCurrent = reset();
+      signInButton.disabled = true;
+      personalSearch.hidden = true;
+      message.textContent = credentials ? 'Входим в справочник…' : 'Ищем курсы в твоём расписании…';
+      try {
+        if (credentials) {
+          const signedIn = await schedule.loginGuide(credentials);
+          if (!isCurrent()) return;
+          if (!signedIn) {
+            message.textContent = 'Не удалось войти в справочник. Проверь логин и пароль.';
+            return;
+          }
+          message.textContent = 'Ищем курсы в твоём расписании…';
+        }
+        const found = await schedule.findPersonalGroup();
+        if (!isCurrent()) return;
+        signIn.hidden = !found.loginRequired;
+        if (found.loginRequired) {
+          message.textContent = 'Войди в справочник, чтобы загрузить курсы из своего расписания.';
+          return;
+        }
+        if (!found.groupId) {
+          message.textContent = 'Справочник не нашёл твою группу.';
+          return;
+        }
+        const result = await schedule.loadScheduleCourses(found.groupId);
+        if (!isCurrent()) return;
+        data = result;
+        personalSearch.hidden = result.courses.size === 0;
+        message.textContent = '';
+        if (result.failedViews) showError('Часть расписания не загрузилась. Список курсов может быть неполным.', () => openPersonal());
+        refresh();
+      } catch {
+        if (isCurrent()) showError('Не удалось загрузить курсы из твоего расписания.', () => openPersonal());
+      } finally {
+        if (isCurrent()) signInButton.disabled = false;
+      }
+    }
+
+    searchForm.onsubmit = (event) => {
+      event.preventDefault();
+      const searchText = query.value.trim();
+      const url = searchText ? new URL('/course/search.php', location.origin) : catalogRoot;
+      if (searchText) url.searchParams.set('search', searchText);
+      openCatalog(url);
+    };
+    personalSearch.oninput = refresh;
+
+    function hide() {
+      requestId++;
+      signIn.hidden = true;
+      password.value = '';
+    }
+
+    function show(nextMode) {
+      hide();
+      mode = nextMode;
+      catalog.hidden = mode !== 'catalog';
+      personalSearch.hidden = true;
+      if (mode === 'catalog') {
+        query.value = '';
+        openCatalog(catalogRoot);
+      } else {
+        personalSearch.value = '';
+        openPersonal();
+      }
+    }
+
+    return { panel, show, hide, refresh };
   }
 
   function renderTasks() {
@@ -1152,23 +1383,7 @@
     controls.hidden = true;
     original.hidden = true;
 
-    const signIn = el('form', 'hui-schedule-controls hui-schedule-login');
-    signIn.method = 'post';
-    signIn.hidden = true;
-    const usernameLabel = el('label', '', 'Логин');
-    const username = el('input');
-    username.autocomplete = 'username';
-    username.required = true;
-    usernameLabel.append(username);
-    const passwordLabel = el('label', '', 'Пароль');
-    const password = el('input');
-    password.type = 'password';
-    password.autocomplete = 'current-password';
-    password.required = true;
-    passwordLabel.append(password);
-    const signInButton = el('button', '', 'Войти в справочник');
-    signInButton.type = 'submit';
-    signIn.append(usernameLabel, passwordLabel, signInButton);
+    const { form: signIn, submit: signInButton, password } = createGuideSignIn(selectPersonalGroup);
 
     const changeGroup = el('details', 'hui-schedule-group-picker');
     const form = el('form', 'hui-schedule-controls');
@@ -1298,21 +1513,6 @@
         signInButton.disabled = false;
       }
     }
-
-    signIn.onsubmit = (event) => {
-      event.preventDefault();
-      if (signIn.hidden || signInButton.disabled) return;
-      const login = username.value.trim();
-      if (!login) {
-        username.setCustomValidity('Введи логин.');
-        username.reportValidity();
-        return;
-      }
-      const credentials = { username: login, password: password.value };
-      password.value = '';
-      selectPersonalGroup(credentials);
-    };
-    username.oninput = () => username.setCustomValidity('');
 
     form.onsubmit = (event) => {
       event.preventDefault();
@@ -1514,6 +1714,7 @@
   function render() {
     activeTaskTiming?.disconnect();
     activeTaskTiming = null;
+    refreshCourseView = null;
     generation++;
     view = location.hash.replace('#hui-', '') || 'dashboard';
     if (!['dashboard', 'courses', 'favorites', 'tasks', 'schedule', 'notes', 'settings'].includes(view)) {
@@ -1543,7 +1744,7 @@
     root.classList.add('hui-ready');
     window.addEventListener('hashchange', render);
 
-    if (courses.size > 0 || location.hash === '#hui-schedule') {
+    if (courses.size > 0 || ['#hui-schedule', '#hui-courses'].includes(location.hash)) {
       render();
     } else {
       view = location.hash.replace('#hui-', '') || 'dashboard';
@@ -1566,7 +1767,8 @@
           streamObserver.disconnect();
           streamObserver = null;
           saveStore('coursesCache', [...courses.values()]);
-          if (view !== 'schedule') render();
+          if (refreshCourseView) refreshCourseView();
+          else if (view !== 'schedule') render();
         }
       });
       streamObserver.observe(document.body, { childList: true, subtree: true });
@@ -1593,7 +1795,11 @@
       const fresh = parser.extractCourses(document, location.href);
 
       if (!fresh.size) {
-        if (!courses.size && view !== 'schedule') {
+        if (!courses.size && !refreshCourseView && view !== 'schedule' && parser.getMainContainer(document)) {
+          render();
+          return;
+        }
+        if (!courses.size && !['schedule', 'courses'].includes(view)) {
           workspace.remove();
           if (toggleBtn) {
             toggleBtn.remove();
@@ -1612,7 +1818,10 @@
 
       if (listChanged || !earlySynced) {
         // Avoid discarding unsaved form input if the user is already editing notes/settings
-        if (!['notes', 'settings', 'schedule'].includes(view)) {
+        if (refreshCourseView) {
+          refreshCourseView();
+          if (metaChanged) fillSide(side, view);
+        } else if (!['notes', 'settings', 'schedule'].includes(view)) {
           render();
         } else if (metaChanged) {
           fillSide(side, view);

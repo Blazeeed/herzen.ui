@@ -2,6 +2,8 @@
   'use strict';
 
   const GUIDE_ORIGIN = 'https://guide.herzen.spb.ru';
+  const MOODLE_ORIGIN = 'https://moodle.herzen.spb.ru';
+  const SCHEDULE_VIEWS = ['classes', 'by-dates', 'credits-practice', 'exams'];
   const SCHEDULE_LINK_HOSTS = new Set(['guide.herzen.spb.ru', 'moodle.herzen.spb.ru', 'atlas.herzen.spb.ru']);
   const cleanText = (node) => (node?.textContent || '').replace(/\s+/g, ' ').trim();
 
@@ -11,7 +13,7 @@
     try {
       const url = new URL(text);
       if (url.origin !== GUIDE_ORIGIN) return '';
-      return url.pathname.match(/^\/schedule\/([1-9]\d{0,8})(?:\/(?:classes|by-dates|credits-practice|exams))?\/?$/)?.[1] || '';
+      return url.pathname.match(/^(?:\/index\.php)?\/schedule\/([1-9]\d{0,8})(?:\/(?:classes|by-dates|credits-practice|exams))?\/?$/)?.[1] || '';
     } catch {
       return '';
     }
@@ -92,6 +94,26 @@
     return parseSchedule(markup, view);
   }
 
+  async function loadScheduleCourses(groupId) {
+    const results = await Promise.allSettled(SCHEDULE_VIEWS.map(async (view) => {
+      const markup = await requestScheduleMarkup({ type: 'hui:read-schedule', groupId, view });
+      return globalThis.__HUI_PARSER__.readCourseLinks(markup.querySelectorAll('a[href]'), GUIDE_ORIGIN, MOODLE_ORIGIN);
+    }));
+    const courses = new Map();
+    let failedViews = 0;
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        failedViews++;
+        continue;
+      }
+      for (const [id, course] of result.value) {
+        if (!courses.has(id)) courses.set(id, course);
+      }
+    }
+    if (failedViews === results.length) throw Error('Guide schedule unavailable');
+    return { courses, failedViews };
+  }
+
   async function loginGuide({ username, password }) {
     const response = await chrome.runtime.sendMessage({ type: 'hui:guide-login', username, password });
     return response?.ok === true;
@@ -108,7 +130,7 @@
         continue;
       }
       if (url.origin !== GUIDE_ORIGIN) continue;
-      if (url.pathname === '/login') loginRequired = true;
+      if (/^(?:\/index\.php)?\/login\/?$/.test(url.pathname)) loginRequired = true;
       if (/^мо[её] расписание$/i.test(cleanText(anchor))) {
         const groupId = getGroupId(url.href);
         if (groupId) return { groupId, loginRequired: false };
@@ -117,5 +139,5 @@
     return { groupId: '', loginRequired };
   }
 
-  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, findPersonalGroup, loginGuide };
+  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, loadScheduleCourses, findPersonalGroup, loginGuide };
 })();
