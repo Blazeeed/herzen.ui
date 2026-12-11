@@ -28,6 +28,7 @@
   const SCAN_RETRY_DELAY_MS = 60000;
   const scanRequestStarts = [];
   let scanRetryAt = 0;
+  let requestQueue = Promise.resolve();
 
   const cleanText = (text) => (text || '').replace(/\s+/g, ' ').trim();
 
@@ -191,6 +192,21 @@
     return doc;
   }
 
+  async function requestMoodle(url, origin, credentials = 'same-origin') {
+    requestQueue = requestQueue.then(async () => {
+      if (scanRetryAt > Date.now()) return;
+      if (scanRequestStarts.length === SCAN_REQUESTS_PER_SECOND) {
+        const delay = Math.ceil(scanRequestStarts[0] + 1000 - performance.now());
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+        scanRequestStarts.shift();
+      }
+      if (scanRetryAt <= Date.now()) scanRequestStarts.push(performance.now());
+    });
+    await requestQueue;
+    if (scanRetryAt > Date.now()) throw Error('Moodle scan paused');
+    return fetchMoodleResponse(url, origin, credentials);
+  }
+
   async function loadAssignmentStatusLabels(origin, lang, request) {
     const strings = [...ASSIGNMENT_STATUS_KEYS.keys()].map((stringid) => ({ stringid, component: 'mod_assign', lang }));
     const url = new URL('/lib/ajax/service-nologin.php', origin);
@@ -267,14 +283,61 @@
     return assignments;
   }
 
-  function readActivityDueDate(doc) {
+  function readActivityDates(doc) {
+    const dates = { opens: '', due: '', closes: '', closesAt: null };
     for (const label of doc.querySelectorAll(`${MAIN_REGION} .activity-dates strong`)) {
       const heading = cleanText(label.textContent);
+      const value = cleanText(label.parentElement.textContent).slice(heading.length).trim();
+      if (/^(открыто с|opens?|opened|allow submissions from):$/i.test(heading)) dates.opens = value;
       if (/^(срок сдачи|due(?: date)?):$/i.test(heading)) {
-        return cleanText(label.parentElement.textContent).slice(heading.length).trim();
+        dates.due = value;
+      }
+      if (/^(закрывается|закрыто с|дата запрета отправки|запретить отправку с|closes?|closed|cut-off date):$/i.test(heading)) {
+        dates.closes = value;
+        const datetime = label.parentElement.querySelector('time[datetime]')?.getAttribute('datetime');
+        const timestamp = datetime && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(datetime) ? Date.parse(datetime) : NaN;
+        if (Number.isFinite(timestamp)) dates.closesAt = timestamp;
       }
     }
-    return '';
+    return dates;
+  }
+
+  function readTimingNotice(main) {
+    const overdue = main.querySelector('.submissionstatustable .overdue, .submissionstatus .overdue');
+    if (overdue) return { text: cleanText(overdue.textContent), overdue: true };
+    const remaining = main.querySelector('.submissionstatustable .timeremaining, .submissionstatus .timeremaining');
+    return { text: cleanText(remaining?.textContent), overdue: false };
+  }
+
+  async function loadAssignmentTiming(url, baseUrl) {
+    const origin = new URL(baseUrl).origin;
+    const assignmentUrl = new URL(url, origin);
+    if (assignmentUrl.origin !== origin || assignmentUrl.pathname !== '/mod/assign/view.php' ||
+        !assignmentUrl.searchParams.has('id')) throw Error('Invalid Moodle assignment URL');
+    const pageUrl = new URL(assignmentUrl.pathname, origin);
+    pageUrl.searchParams.set('id', assignmentUrl.searchParams.get('id'));
+
+    const doc = await parseMoodleDocument(await requestMoodle(pageUrl, origin));
+    const main = getMainContainer(doc);
+    if (!main || doc.body.id !== 'page-mod-assign-view') throw Error('Moodle assignment unavailable');
+    const dates = readActivityDates(doc);
+    const dateRows = main.querySelectorAll('.submissionstatustable tr, .submissionstatus tr');
+    for (const row of dateRows) {
+      const [label, value] = row.cells;
+      if (!value) continue;
+      const heading = cleanText(label.textContent);
+      if (/^(срок сдачи|последний срок сдачи|due date)$/i.test(heading)) {
+        dates.due ||= cleanText(value.textContent);
+      }
+      if (/^(дата запрета отправки|закрывается|cut-off date)$/i.test(heading)) {
+        dates.closes ||= cleanText(value.textContent);
+      }
+    }
+    const canSubmit = Boolean(main.querySelector(
+      'form input[name="action"][value="editsubmission"], form input[name="action"][value="submit"], ' +
+      'a[href*="action=editsubmission"]'
+    ));
+    return { ...dates, notice: readTimingNotice(main), canSubmit };
   }
 
   function parseAssignmentStatus(doc, statusLabels) {
@@ -319,7 +382,7 @@
     }
     return {
       status: status || fallbackStatus,
-      due: due || readActivityDueDate(doc),
+      due: due || readActivityDates(doc).due,
       kind: kind === 'unknown' ? statusLabels.get(fallbackStatus) || kind : kind,
       graded,
       grade
@@ -347,24 +410,10 @@
     const previousById = new Map(previous.map((item) => [item.id, item]));
     const freshAfter = Date.now() - GRADED_CACHE_MAX_AGE_MS;
     const statusLabelsByLanguage = new Map();
-    let requestQueue = Promise.resolve();
     let fail = 0;
     let coursesDone = 0;
 
-    async function request(url, credentials = 'same-origin') {
-      requestQueue = requestQueue.then(async () => {
-        if (isPaused()) return;
-        if (scanRequestStarts.length === SCAN_REQUESTS_PER_SECOND) {
-          const delay = Math.ceil(scanRequestStarts[0] + 1000 - performance.now());
-          if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-          scanRequestStarts.shift();
-        }
-        if (!isPaused()) scanRequestStarts.push(performance.now());
-      });
-      await requestQueue;
-      if (isPaused()) throw Error('Moodle scan paused');
-      return fetchMoodleResponse(new URL(url, origin), origin, credentials);
-    }
+    const request = (url, credentials) => requestMoodle(new URL(url, origin), origin, credentials);
 
     async function requestPage(url) {
       return parseMoodleDocument(await request(url));
@@ -447,6 +496,7 @@
     readSectionTitle,
     inspectActivity,
     inspectSection,
+    loadAssignmentTiming,
     scanAssignments
   };
 })();

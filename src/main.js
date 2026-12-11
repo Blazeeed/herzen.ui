@@ -146,6 +146,10 @@
   let view = 'courses';
   let generation = 0;
   let scanPromise = null;
+  let taskTimingRequest = null;
+  let activeTaskTiming = null;
+  const taskTimingCache = new Map();
+  const TASK_TIMING_MAX_AGE_MS = 3 * 60 * 1000;
 
   function loadTaskCache() {
     const cached = readStore('taskCache', null);
@@ -613,7 +617,7 @@
     buttonEl.disabled = true;
     try {
       if (!scanPromise) {
-        scanPromise = parser.scanAssignments(courses.values(), location.href, {
+        scanPromise = Promise.resolve(taskTimingRequest).then(() => parser.scanAssignments(courses.values(), location.href, {
           previous: taskCache?.list,
           onProgress: ({ phase, done, total, found }) => {
             if (generation === currentGen) {
@@ -622,7 +626,7 @@
                 : `Уточняем статусы: ${done}/${total}. Всего найдено: ${found}.`;
             }
           }
-        })
+        }))
           .then((result) => {
             if (result.retryAt) return result.retryAt;
             taskCache = { list: result.list, fail: result.fail, time: new Date().toLocaleString('ru-RU') };
@@ -645,6 +649,7 @@
       if (generation === currentGen) msgEl.textContent = 'Ошибка сканирования. Попробуй снова.';
     } finally {
       buttonEl.disabled = false;
+      activeTaskTiming?.resume();
     }
   }
 
@@ -975,6 +980,74 @@
 
     const select = el('select');
     const statusReadError = 'Не удалось прочитать статус';
+    const visibleTimings = new Map();
+    let loadedTimings = new WeakSet();
+    const timingObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const panel = entry.target.querySelector('.hui-task-timing');
+        if (entry.isIntersecting) visibleTimings.set(panel, panel.dataset.assignmentUrl);
+        else visibleTimings.delete(panel);
+      }
+      loadVisibleTiming();
+    });
+    activeTaskTiming = { disconnect: () => timingObserver.disconnect(), resume: loadVisibleTiming };
+
+    function renderTiming(panel, due, timing) {
+      panel.replaceChildren();
+      if (timing?.opens) panel.append(el('span', 'hui-task-chip', 'Открыто с: ' + timing.opens));
+      if (timing?.due || due) panel.append(el('span', 'hui-task-chip hui-task-deadline', 'Срок сдачи: ' + (timing?.due || due)));
+      if (timing?.closes) panel.append(el('span', 'hui-task-chip hui-task-cutoff', 'Приём до: ' + timing.closes));
+      if (!timing) return;
+
+      panel.append(timing.canSubmit
+        ? el('span', 'hui-task-chip hui-task-available', 'Сдача доступна')
+        : el('span', 'hui-task-chip hui-task-unavailable', 'Сдача недоступна'));
+      if (timing.notice.text) {
+        const tone = timing.notice.overdue ? 'hui-task-unavailable' : 'hui-task-deadline';
+        panel.append(el('span', 'hui-task-chip ' + tone, timing.notice.text));
+      }
+      const cutoffRemaining = timing.closesAt ? timing.closesAt - Date.now() : 0;
+      if (cutoffRemaining > 0 && timing.canSubmit) {
+        const minutes = Math.ceil(cutoffRemaining / 60000);
+        const days = Math.floor(minutes / 1440);
+        const hours = Math.floor(minutes / 60) % 24;
+        const duration = days ? `${days} дн. ${hours} ч.` : hours ? `${hours} ч. ${minutes % 60} мин.` : `${minutes} мин.`;
+        panel.append(el('span', 'hui-task-chip hui-task-cutoff', 'До закрытия: ' + duration));
+      }
+    }
+
+    function readCachedTiming(url) {
+      const cached = taskTimingCache.get(url);
+      return cached && Date.now() - cached.checkedAt < TASK_TIMING_MAX_AGE_MS ? cached.timing : null;
+    }
+
+    function loadVisibleTiming() {
+      if (generation !== current || scanPromise || taskTimingRequest) return;
+      for (const [panel, url] of visibleTimings) {
+        if (loadedTimings.has(panel) || !panel.isConnected) continue;
+        loadedTimings.add(panel);
+        const cached = readCachedTiming(url);
+        if (cached) {
+          renderTiming(panel, panel.dataset.due, cached);
+          continue;
+        }
+        taskTimingRequest = parser.loadAssignmentTiming(url, location.href)
+          .then((timing) => {
+            taskTimingCache.set(url, { timing, checkedAt: Date.now() });
+            if (generation === current && panel.isConnected) renderTiming(panel, panel.dataset.due, timing);
+          })
+          .catch(() => {
+            if (generation === current && panel.isConnected) {
+              panel.append(el('small', '', 'Не удалось уточнить доступность'));
+            }
+          })
+          .finally(() => {
+            taskTimingRequest = null;
+            activeTaskTiming?.resume();
+          });
+        break;
+      }
+    }
 
     function taskStatus(task) {
       return task.statusReadFailed || task.status === statusReadError ? '' : task.status || '';
@@ -1008,6 +1081,9 @@
     content.append(tools, msg, list);
 
     function draw() {
+      timingObserver.disconnect();
+      visibleTimings.clear();
+      loadedTimings = new WeakSet();
       list.replaceChildren();
       if (!taskCache) return;
       msg.textContent = `Обновлено: ${taskCache.time}. Найдено: ${taskCache.list.length}. Курсов с ошибкой: ${taskCache.fail}.`;
@@ -1018,12 +1094,19 @@
       for (const a of filtered) {
         const row = el('article', 'hui-item');
         const body = el('div');
-        body.append(link(a.name, a.url), el('small', '', a.course), el('small', '', a.due ? 'Срок: ' + a.due : 'Срок не найден'));
-        if (a.graded && a.grade) body.append(el('small', '', 'Оценка: ' + a.grade));
+        body.append(link(a.name, a.url), el('small', '', a.course));
+        const timing = el('div', 'hui-task-timing');
+        timing.dataset.assignmentUrl = a.url;
+        timing.dataset.due = a.due || '';
+        renderTiming(timing, a.due, readCachedTiming(a.url));
+        body.append(timing);
+        if (a.graded && a.grade) body.append(el('span', 'hui-task-chip hui-task-grade', 'Оценка: ' + a.grade));
         const statusLabel = a.graded ? 'Оценено' : a.status ||
           (a.statusReadFailed ? statusReadError : 'Статус неизвестен');
-        row.append(body, el('span', 'hui-status ' + a.kind, statusLabel));
+        const statusKind = a.graded ? 'graded' : a.kind;
+        row.append(body, el('span', 'hui-task-chip hui-task-status ' + statusKind, statusLabel));
         list.append(row);
+        timingObserver.observe(row);
       }
       if (!list.children.length) list.append(el('p', '', 'Нет заданий в этом фильтре.'));
     }
@@ -1208,6 +1291,8 @@
   }
 
   function render() {
+    activeTaskTiming?.disconnect();
+    activeTaskTiming = null;
     generation++;
     view = location.hash.replace('#hui-', '') || 'dashboard';
     if (!['dashboard', 'courses', 'favorites', 'tasks', 'notes', 'settings'].includes(view)) {

@@ -13,6 +13,11 @@
   --hui-line: #2b2d32;
   --hui-text: #f3f3f4;
   --hui-muted: #8f949f;
+  --hui-task-blue: #a7ceff;
+  --hui-task-amber: #f3c581;
+  --hui-task-green: #9cddb5;
+  --hui-task-red: #ffaeab;
+  --hui-task-violet: #d6bbff;
   --hui-side-bg: #191a1e;
   --hui-field: #1e2025;
   --hui-hover: color-mix(in srgb, var(--hui-accent) 9%, var(--hui-panel));
@@ -30,6 +35,11 @@
   --hui-line: #d8dde3;
   --hui-text: #1f232b;
   --hui-muted: #6b7280;
+  --hui-task-blue: #214f87;
+  --hui-task-amber: #744909;
+  --hui-task-green: #22623d;
+  --hui-task-red: #913d3c;
+  --hui-task-violet: #654794;
   --hui-side-bg: #eef2f5;
   --hui-field: #ffffff;
   --hui-hover: color-mix(in srgb, var(--hui-accent) 10%, var(--hui-panel));
@@ -1036,6 +1046,58 @@ html.hui.hui-loading body {
   margin-top: 6px;
 }
 
+.hui .hui-task-timing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+
+.hui .hui-task-timing:not(:empty),
+.hui .hui-task-grade {
+  margin-top: 8px;
+}
+
+.hui .hui-task-chip {
+  --hui-task-tone: color-mix(in srgb, var(--hui-text) 78%, var(--hui-muted));
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hui-task-tone) 10%, var(--hui-panel));
+  color: var(--hui-task-tone);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hui .hui-task-deadline {
+  --hui-task-tone: var(--hui-task-blue);
+}
+
+.hui .hui-task-cutoff,
+.hui .hui-task-status.pending {
+  --hui-task-tone: var(--hui-task-amber);
+}
+
+.hui .hui-task-available,
+.hui .hui-task-status.submitted {
+  --hui-task-tone: var(--hui-task-green);
+}
+
+.hui .hui-task-unavailable {
+  --hui-task-tone: var(--hui-task-red);
+}
+
+.hui .hui-task-grade,
+.hui .hui-task-status.graded {
+  --hui-task-tone: var(--hui-task-violet);
+}
+
+.hui .hui-task-status {
+  margin-inline-start: auto;
+}
+
 .hui-content textarea {
   width: 100%;
   padding: 12px;
@@ -1047,21 +1109,6 @@ html.hui.hui-loading body {
   flex: 1 1 240px;
   min-width: 0;
   margin: 0;
-}
-
-.hui .hui-status {
-  max-width: 100%;
-  font-size: 12px;
-  color: var(--hui-muted);
-  text-align: left;
-}
-
-.hui-status.pending {
-  color: #d99b59;
-}
-
-.hui-status.submitted {
-  color: #59a77b;
 }
 
 .hui .hui-settings {
