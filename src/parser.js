@@ -8,8 +8,26 @@
   const COURSE_ACTIVITIES = '.course-content li.activity';
   const SECTION_TOGGLES = '.toggle, .section-toggler, .section-toggle';
   const ACTIVITY_NAME = '.instancename';
+  const ASSIGNMENT_LINK = 'a[href*="/mod/assign/view.php"]';
+  const ASSIGNMENT_STATUS_KEYS = new Map([
+    ['submissionstatus_', 'pending'],
+    ['submissionstatus_new', 'pending'],
+    ['submissionstatus_draft', 'pending'],
+    ['submissionstatus_reopened', 'pending'],
+    ['noattempt', 'pending'],
+    ['nosubmission', 'pending'],
+    ['nosubmissionyet', 'pending'],
+    ['submissionstatus_submitted', 'submitted']
+  ]);
   const SKIP_BREADCRUMB_PATHS = new Set(['/', '/my/', '/my', '/course/index.php']);
   const UPLOAD_MODS = new Set(['assign', 'assignment', 'workshop']);
+  const SCAN_CONCURRENCY = 5;
+  const SCAN_REQUESTS_PER_SECOND = 8;
+  const SCAN_REQUEST_TIMEOUT_MS = 12000;
+  const GRADED_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  const SCAN_RETRY_DELAY_MS = 60000;
+  const scanRequestStarts = [];
+  let scanRetryAt = 0;
 
   const cleanText = (text) => (text || '').replace(/\s+/g, ' ').trim();
 
@@ -154,32 +172,112 @@
     return { heading, control, arrows };
   }
 
-  async function fetchDocument(url, origin) {
+  async function fetchMoodleResponse(url, origin, credentials) {
     if (url.origin !== origin) throw Error('URL is outside the Moodle origin');
-    const response = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(20000) });
+    const response = await fetch(url, { credentials, signal: AbortSignal.timeout(SCAN_REQUEST_TIMEOUT_MS) });
+    if (response.status === 429 || response.status === 503) {
+      const retryAfter = response.headers.get('Retry-After');
+      const now = Date.now();
+      const retryAt = /^\d+$/.test(retryAfter || '') ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+      scanRetryAt = Math.max(scanRetryAt, now + SCAN_RETRY_DELAY_MS, Number.isFinite(retryAt) ? retryAt : 0);
+    }
     if (!response.ok || getPageKind(new URL(response.url).pathname) === 'login') throw Error('Moodle page unavailable');
+    return response;
+  }
+
+  async function parseMoodleDocument(response) {
     const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
     if (isLoginFormPresent(doc)) throw Error('Moodle login required');
     return doc;
   }
 
+  async function loadAssignmentStatusLabels(origin, lang, request) {
+    const strings = [...ASSIGNMENT_STATUS_KEYS.keys()].map((stringid) => ({ stringid, component: 'mod_assign', lang }));
+    const url = new URL('/lib/ajax/service-nologin.php', origin);
+    url.searchParams.set('info', 'core_get_strings');
+    url.searchParams.set('args', JSON.stringify([{ index: 0, methodname: 'core_get_strings', args: { strings } }]));
+
+    const labels = new Map();
+    const response = await request(url, 'omit');
+    const [result] = await response.json();
+    if (result?.error || !Array.isArray(result?.data)) return labels;
+
+    for (const { stringid, string } of result.data) {
+      const kind = ASSIGNMENT_STATUS_KEYS.get(stringid);
+      const label = typeof string === 'string' ? cleanText(string) : '';
+      if (!kind || !label || label.startsWith('[[')) continue;
+      const previous = labels.get(label);
+      labels.set(label, previous && previous !== kind ? 'unknown' : kind);
+    }
+    return labels;
+  }
+
   function extractAssignments(doc, origin, courseName) {
     const assignments = [];
-    for (const link of doc.querySelectorAll(`${MAIN_REGION} a[href*="/mod/assign/view.php"]`)) {
-      try {
-        const url = new URL(link.getAttribute('href'), origin);
-        const id = url.searchParams.get('id');
-        if (url.origin !== origin || !id) continue;
-        const name = cleanText(link.querySelector(ACTIVITY_NAME)?.textContent || link.textContent);
-        if (name) assignments.push({ id, name, url: url.href, course: courseName });
-      } catch {
-        // Ignore malformed links.
-      }
+    for (const link of doc.querySelectorAll(`${MAIN_REGION} ${ASSIGNMENT_LINK}`)) {
+      const assignment = readAssignmentLink(link, origin, courseName);
+      if (assignment) assignments.push(assignment);
     }
     return assignments;
   }
 
-  function parseAssignmentStatus(doc) {
+  function readAssignmentLink(link, origin, courseName) {
+    try {
+      const url = new URL(link.getAttribute('href'), origin);
+      const id = url.searchParams.get('id');
+      if (url.origin !== origin || url.pathname !== '/mod/assign/view.php' || !id) return null;
+      const name = cleanText(link.querySelector(ACTIVITY_NAME)?.textContent || link.textContent);
+      return name ? { id, name, url: url.href, course: courseName } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function parseAssignmentIndex(doc, origin, courseName, statusLabels) {
+    const main = getMainContainer(doc);
+    if (!main) return null;
+    const table = main.querySelector(`table ${ASSIGNMENT_LINK}`)?.closest('table');
+    if (!table) {
+      const emptyIndex = doc.body.id === 'page-mod-assign-index' && !main.querySelector(`table, ${ASSIGNMENT_LINK}`);
+      return emptyIndex ? [] : null;
+    }
+
+    const columns = [...table.querySelectorAll('thead th')].map((cell) => cleanText(cell.textContent).toLowerCase());
+    const dueColumn = columns.findIndex((label) => /^(последний срок сдачи|срок сдачи|due date)$/.test(label));
+    const statusColumn = columns.findIndex((label) => /^(ответ|submission|submission status)$/.test(label));
+    const gradeColumn = columns.findIndex((label) => /^(оценка|grade)$/.test(label));
+    if ([dueColumn, statusColumn, gradeColumn].includes(-1)) return null;
+
+    const assignments = [];
+    for (const row of table.querySelectorAll('tbody tr')) {
+      const link = row.querySelector(ASSIGNMENT_LINK);
+      if (!link) continue;
+      const item = readAssignmentLink(link, origin, courseName);
+      if (!item) continue;
+      if (!row.cells[dueColumn] || !row.cells[statusColumn] || !row.cells[gradeColumn]) return null;
+
+      const date = cleanText(row.cells[dueColumn].textContent);
+      const status = cleanText(row.cells[statusColumn].textContent);
+      const score = cleanText(row.cells[gradeColumn].textContent);
+      const due = date === '-' ? '' : date;
+      const grade = /^[-–—]$/.test(score) ? '' : score;
+      const kind = statusLabels.get(status) || 'unknown';
+      assignments.push({ ...item, due, status, kind, grade, graded: Boolean(grade), checkedAt: Date.now() });
+    }
+    return assignments;
+  }
+
+  function readActivityDueDate(doc) {
+    for (const label of doc.querySelectorAll(`${MAIN_REGION} .activity-dates strong`)) {
+      const heading = cleanText(label.textContent);
+      if (/^(срок сдачи|due(?: date)?):$/i.test(heading)) {
+        return cleanText(label.parentElement.textContent).slice(heading.length).trim();
+      }
+    }
+    return '';
+  }
+
+  function parseAssignmentStatus(doc, statusLabels) {
     let rows = doc.querySelectorAll('.submissionstatustable tr, .submissionstatus tr');
     if (!rows.length) rows = doc.querySelectorAll(`${MAIN_REGION} table tr`);
 
@@ -209,11 +307,6 @@
       if (/^(срок сдачи|срок выполнения|последний срок|due date)$/.test(label)) due = value;
     }
 
-    // Moodle can omit the status class when no submission exists.
-    if (kind === 'unknown' && /^(нет ответа на задание|нет ответа|нет попыток|ни одной попытки|no submission|no attempt(?:\s+has been made)?|nothing has been submitted for this assignment)$/i.test(fallbackStatus)) {
-      kind = 'pending';
-    }
-
     let grade = '';
     if (graded) {
       for (const row of doc.querySelectorAll(`${MAIN_REGION} .feedback tr`)) {
@@ -224,13 +317,19 @@
         }
       }
     }
-    return { status: status || fallbackStatus, due, kind, graded, grade };
+    return {
+      status: status || fallbackStatus,
+      due: due || readActivityDueDate(doc),
+      kind: kind === 'unknown' ? statusLabels.get(fallbackStatus) || kind : kind,
+      graded,
+      grade
+    };
   }
 
-  async function runPool(items, work) {
+  async function runPool(items, work, isPaused) {
     let index = 0;
-    const workers = Array.from({ length: Math.min(5, items.length) }, async () => {
-      while (index < items.length) {
+    const workers = Array.from({ length: Math.min(SCAN_CONCURRENCY, items.length) }, async () => {
+      while (index < items.length && !isPaused()) {
         const item = items[index++];
         await work(item);
       }
@@ -238,17 +337,58 @@
     await Promise.all(workers);
   }
 
-  async function scanAssignments(courses, baseUrl, onProgress) {
+  async function scanAssignments(courses, baseUrl, { onProgress, previous = [] } = {}) {
+    if (scanRetryAt > Date.now()) return { retryAt: scanRetryAt };
+
+    const isPaused = () => scanRetryAt > Date.now();
     const origin = new URL(baseUrl).origin;
     const entries = new Map();
     const courseList = [...courses];
+    const previousById = new Map(previous.map((item) => [item.id, item]));
+    const freshAfter = Date.now() - GRADED_CACHE_MAX_AGE_MS;
+    const statusLabelsByLanguage = new Map();
+    let requestQueue = Promise.resolve();
     let fail = 0;
     let coursesDone = 0;
 
+    async function request(url, credentials = 'same-origin') {
+      requestQueue = requestQueue.then(async () => {
+        if (isPaused()) return;
+        if (scanRequestStarts.length === SCAN_REQUESTS_PER_SECOND) {
+          const delay = Math.ceil(scanRequestStarts[0] + 1000 - performance.now());
+          if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+          scanRequestStarts.shift();
+        }
+        if (!isPaused()) scanRequestStarts.push(performance.now());
+      });
+      await requestQueue;
+      if (isPaused()) throw Error('Moodle scan paused');
+      return fetchMoodleResponse(new URL(url, origin), origin, credentials);
+    }
+
+    async function requestPage(url) {
+      return parseMoodleDocument(await request(url));
+    }
+
+    function getStatusLabels(doc) {
+      const lang = (doc.documentElement.lang || 'en').toLowerCase().replaceAll('-', '_');
+      if (!statusLabelsByLanguage.has(lang)) {
+        statusLabelsByLanguage.set(lang, loadAssignmentStatusLabels(origin, lang, request).catch(() => new Map()));
+      }
+      return statusLabelsByLanguage.get(lang);
+    }
+
     await runPool(courseList, async (course) => {
       try {
-        const doc = await fetchDocument(new URL(course.url, origin), origin);
-        for (const item of extractAssignments(doc, origin, course.name)) {
+        const courseUrl = new URL(course.url, origin);
+        const courseId = courseUrl.searchParams.get('id');
+        if (courseUrl.origin !== origin || !courseId) throw Error('Invalid Moodle course URL');
+        const indexUrl = new URL('/mod/assign/index.php', origin);
+        indexUrl.searchParams.set('id', courseId);
+        const index = await requestPage(indexUrl);
+        const assignments = parseAssignmentIndex(index, origin, course.name, await getStatusLabels(index)) ??
+          extractAssignments(await requestPage(courseUrl), origin, course.name);
+        for (const item of assignments) {
           if (!entries.has(item.id)) entries.set(item.id, item);
         }
       } catch {
@@ -256,21 +396,38 @@
       } finally {
         onProgress?.({ phase: 'courses', done: ++coursesDone, total: courseList.length });
       }
-    });
+    }, isPaused);
+    if (isPaused()) return { retryAt: scanRetryAt };
 
     const list = [...entries.values()];
+    const details = list.filter((item) => item.kind === undefined);
     let assignmentsDone = 0;
-    await runPool(list, async (item) => {
+    await runPool(details, async (item) => {
       try {
-        const doc = await fetchDocument(new URL(item.url), origin);
-        Object.assign(item, parseAssignmentStatus(doc));
+        const cached = previousById.get(item.id);
+        if (cached?.graded && cached.kind === 'submitted' && cached.url === item.url && cached.checkedAt >= freshAfter) {
+          const { status, due, kind, graded, grade, checkedAt } = cached;
+          Object.assign(item, { status, due, kind, graded, grade, checkedAt });
+        } else {
+          const doc = await requestPage(item.url);
+          const detail = parseAssignmentStatus(doc, await getStatusLabels(doc));
+          Object.assign(item, detail, {
+            due: detail.due || item.due || '',
+            grade: detail.grade || item.grade || '',
+            graded: detail.graded || Boolean(item.graded),
+            checkedAt: Date.now()
+          });
+        }
       } catch {
-        item.kind = 'unknown';
-        item.statusReadFailed = true;
+        if (item.kind === undefined) {
+          item.kind = 'unknown';
+          item.statusReadFailed = true;
+        }
       } finally {
-        onProgress?.({ phase: 'assignments', done: ++assignmentsDone, total: list.length });
+        onProgress?.({ phase: 'assignments', done: ++assignmentsDone, total: details.length, found: list.length });
       }
-    });
+    }, isPaused);
+    if (isPaused()) return { retryAt: scanRetryAt };
     return { list, fail };
   }
 

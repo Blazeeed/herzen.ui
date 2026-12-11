@@ -613,25 +613,34 @@
     buttonEl.disabled = true;
     try {
       if (!scanPromise) {
-        scanPromise = parser.scanAssignments(courses.values(), location.href, ({ phase, done, total }) => {
-          if (generation === currentGen) {
-            const label = phase === 'courses' ? 'Курсы' : 'Задания';
-            msgEl.textContent = label + ': ' + done + '/' + total;
+        scanPromise = parser.scanAssignments(courses.values(), location.href, {
+          previous: taskCache?.list,
+          onProgress: ({ phase, done, total, found }) => {
+            if (generation === currentGen) {
+              msgEl.textContent = phase === 'courses'
+                ? `Курсы: ${done}/${total}`
+                : `Уточняем статусы: ${done}/${total}. Всего найдено: ${found}.`;
+            }
           }
         })
           .then((result) => {
-            const list = result.list.map(({ statusReadFailed, ...item }) =>
-              statusReadFailed ? { ...item, status: 'Не удалось прочитать статус' } : item
-            );
-            taskCache = { list, fail: result.fail, time: new Date().toLocaleString('ru-RU') };
+            if (result.retryAt) return result.retryAt;
+            taskCache = { list: result.list, fail: result.fail, time: new Date().toLocaleString('ru-RU') };
             saveStore('taskCache', taskCache);
           })
           .finally(() => {
             scanPromise = null;
           });
       }
-      await scanPromise;
-      if (generation === currentGen) onDone();
+      const retryAt = await scanPromise;
+      if (generation === currentGen) {
+        if (retryAt) {
+          const retryTime = new Date(retryAt).toLocaleTimeString('ru-RU');
+          msgEl.textContent = `Moodle временно ограничил запросы. Повтори после ${retryTime}.`;
+        } else {
+          onDone();
+        }
+      }
     } catch {
       if (generation === currentGen) msgEl.textContent = 'Ошибка сканирования. Попробуй снова.';
     } finally {
@@ -965,22 +974,36 @@
     const list = el('div', 'hui-list');
 
     const select = el('select');
-    for (const [v, s] of [
-      ['all', 'Все задания'],
-      ['pending', 'Не сдано / черновики'],
-      ['submitted', 'Отправлено'],
-      ['graded', 'Оценено'],
-      ['unknown', 'Статус неизвестен']
-    ]) {
-      const o = el('option', '', s);
-      o.value = v;
-      select.append(o);
+    const statusReadError = 'Не удалось прочитать статус';
+
+    function taskStatus(task) {
+      return task.statusReadFailed || task.status === statusReadError ? '' : task.status || '';
     }
 
-    const refresh = btn('Сканировать курсы', () => {
-      list.replaceChildren();
-      triggerScan(refresh, msg, current, draw);
-    });
+    function updateFilters() {
+      const previousFilter = select.value;
+      const tasks = taskCache?.list || [];
+      const statuses = [...new Set(tasks.map(taskStatus))].filter(Boolean);
+      statuses.sort((a, b) => a.localeCompare(b, 'ru'));
+
+      const filters = new Map([['all', 'Все задания']]);
+      for (const status of statuses) filters.set('status:' + status, status);
+      if (tasks.some((task) => task.graded)) filters.set('graded', 'Оценено');
+      if (tasks.some((task) => !taskStatus(task))) filters.set('status:', 'Без статуса');
+
+      select.replaceChildren();
+      for (const [value, label] of filters) {
+        const option = el('option', '', label);
+        option.value = value;
+        select.append(option);
+      }
+      select.value = filters.has(previousFilter) ? previousFilter : 'all';
+    }
+
+    const refresh = btn('Сканировать курсы', () => triggerScan(refresh, msg, current, () => {
+      updateFilters();
+      draw();
+    }));
     tools.append(refresh, select);
     content.append(tools, msg, list);
 
@@ -990,14 +1013,15 @@
       msg.textContent = `Обновлено: ${taskCache.time}. Найдено: ${taskCache.list.length}. Курсов с ошибкой: ${taskCache.fail}.`;
       const filter = select.value;
       const filtered = taskCache.list.filter((a) =>
-        filter === 'all' || filter === a.kind || (filter === 'graded' && a.graded)
+        filter === 'all' || filter === 'status:' + taskStatus(a) || (filter === 'graded' && a.graded)
       );
       for (const a of filtered) {
         const row = el('article', 'hui-item');
         const body = el('div');
         body.append(link(a.name, a.url), el('small', '', a.course), el('small', '', a.due ? 'Срок: ' + a.due : 'Срок не найден'));
         if (a.graded && a.grade) body.append(el('small', '', 'Оценка: ' + a.grade));
-        const statusLabel = a.graded ? 'Оценено' : a.status || 'Статус неизвестен';
+        const statusLabel = a.graded ? 'Оценено' : a.status ||
+          (a.statusReadFailed ? statusReadError : 'Статус неизвестен');
         row.append(body, el('span', 'hui-status ' + a.kind, statusLabel));
         list.append(row);
       }
@@ -1005,6 +1029,7 @@
     }
 
     select.onchange = draw;
+    updateFilters();
     if (taskCache) draw();
     else msg.textContent = 'Нажми «Сканировать курсы», чтобы получить актуальные данные.';
   }
