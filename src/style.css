@@ -804,6 +804,38 @@ html.hui.hui-loading body {
   color: var(--hui-muted) !important;
 }
 
+.hui .hui-tile-with-progress > a,
+.hui .hui-tile-with-progress:has(.hui-folder-controls) > a {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding-bottom: 10px;
+}
+
+.hui .hui-course-progress {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 14px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hui-line);
+  color: var(--hui-muted);
+}
+
+.hui .hui-course-progress small {
+  font-size: 12px;
+}
+
+.hui .hui-course-progress .hui-course-next-task {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .hui .hui-star {
   position: absolute;
   top: 21px;
@@ -906,6 +938,19 @@ html.hui.hui-loading body {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.hui .hui-course-scan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+
+.hui .hui-course-scan .hui-scan-message {
+  margin: 0;
+  font-size: 13px;
 }
 
 .hui .hui-course-sources .hui-course-source {
@@ -1060,6 +1105,11 @@ html.hui.hui-loading body {
   gap: 12px;
   min-width: 0;
   margin: 24px 0;
+}
+
+.hui .hui-task-filters select {
+  field-sizing: content;
+  text-overflow: ellipsis;
 }
 
 .hui-list {

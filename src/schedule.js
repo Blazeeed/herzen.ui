@@ -139,5 +139,12 @@
     return { groupId: '', loginRequired };
   }
 
-  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, loadScheduleCourses, findPersonalGroup, loginGuide };
+  async function loadPersonalCourses() {
+    const group = await findPersonalGroup();
+    if (!group.groupId) return group;
+    const result = await loadScheduleCourses(group.groupId);
+    return { ...group, ...result };
+  }
+
+  globalThis.__HUI_SCHEDULE__ = { getGroupId, getScheduleUrl, loadSchedule, loadScheduleCourses, loadPersonalCourses, findPersonalGroup, loginGuide };
 })();

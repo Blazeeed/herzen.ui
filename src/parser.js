@@ -31,6 +31,40 @@
   let requestQueue = Promise.resolve();
 
   const cleanText = (text) => (text || '').replace(/\s+/g, ' ').trim();
+  const DEADLINE_MONTHS = [
+    'января jan', 'февраля feb', 'марта mar', 'апреля apr', 'мая may', 'июня jun',
+    'июля jul', 'августа aug', 'сентября sep', 'октября oct', 'ноября nov', 'декабря dec'
+  ];
+
+  function parseAssignmentDeadline(value) {
+    const dateText = typeof value === 'string' ? cleanText(value) : '';
+    if (/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}.*(?:z|[+-]\d{2}:?\d{2})$/i.test(dateText)) {
+      const timestamp = Date.parse(dateText);
+      return Number.isFinite(timestamp) ? timestamp : null;
+    }
+
+    const text = dateText.toLowerCase();
+    const dayFirst = text.match(/\b(\d{1,2})[.\s]+([\p{L}]+|\d{1,2})[.\s]+(\d{4})\b/u);
+    const monthFirst = text.match(/\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/);
+    if (!dayFirst && !monthFirst) return null;
+    const [, day, month, year] = dayFirst || [null, monthFirst[2], monthFirst[1], monthFirst[3]];
+    const monthIndex = /^\d+$/.test(month) ? Number(month) - 1 : DEADLINE_MONTHS.findIndex((names) => {
+      const [russian, english] = names.split(' ');
+      return month === russian || month.startsWith(english);
+    });
+    if (monthIndex < 0 || monthIndex > 11) return null;
+
+    const [, hour = '23', minute = '59', period] = text.match(/\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?/i) || [];
+    const hours = period ? Number(hour) % 12 + (period === 'p' ? 12 : 0) : Number(hour);
+    if (hours > 23 || Number(minute) > 59 || (period && (Number(hour) < 1 || Number(hour) > 12))) return null;
+    const date = new Date(Number(year), monthIndex, Number(day), hours, Number(minute));
+    return date.getDate() === Number(day) ? date.getTime() : null;
+  }
+
+  function readAssignmentDeadline(element, text) {
+    const datetime = element?.querySelector('time[datetime]')?.getAttribute('datetime');
+    return parseAssignmentDeadline(datetime) ?? parseAssignmentDeadline(text);
+  }
 
   function getPageKind(path) {
     if (path.startsWith('/login/')) return 'login';
@@ -311,22 +345,24 @@
       const date = cleanText(row.cells[dueColumn].textContent);
       const status = cleanText(row.cells[statusColumn].textContent);
       const score = cleanText(row.cells[gradeColumn].textContent);
-      const due = date === '-' ? '' : date;
+      const due = /^[-–—]$/.test(date) ? '' : date;
+      const dueAt = readAssignmentDeadline(row.cells[dueColumn], due);
       const grade = /^[-–—]$/.test(score) ? '' : score;
       const kind = statusLabels.get(status) || 'unknown';
-      assignments.push({ ...item, due, status, kind, grade, graded: Boolean(grade), checkedAt: Date.now() });
+      assignments.push({ ...item, due, dueAt, status, kind, grade, graded: Boolean(grade), checkedAt: Date.now() });
     }
     return assignments;
   }
 
   function readActivityDates(doc) {
-    const dates = { opens: '', due: '', closes: '', closesAt: null };
+    const dates = { opens: '', due: '', dueAt: null, closes: '', closesAt: null };
     for (const label of doc.querySelectorAll(`${MAIN_REGION} .activity-dates strong`)) {
       const heading = cleanText(label.textContent);
       const value = cleanText(label.parentElement.textContent).slice(heading.length).trim();
       if (/^(открыто с|opens?|opened|allow submissions from):$/i.test(heading)) dates.opens = value;
       if (/^(срок сдачи|due(?: date)?):$/i.test(heading)) {
         dates.due = value;
+        dates.dueAt = readAssignmentDeadline(label.parentElement, value);
       }
       if (/^(закрывается|закрыто с|дата запрета отправки|запретить отправку с|closes?|closed|cut-off date):$/i.test(heading)) {
         dates.closes = value;
@@ -383,6 +419,7 @@
     let status = '';
     let fallbackStatus = '';
     let due = '';
+    let dueAt = null;
     let kind = 'unknown';
     let graded = false;
     for (const row of rows) {
@@ -403,7 +440,10 @@
       }
 
       if (cell.matches('.submissiongraded')) graded = true;
-      if (/^(срок сдачи|срок выполнения|последний срок|due date)$/.test(label)) due = value;
+      if (/^(срок сдачи|срок выполнения|последний срок сдачи|последний срок|due date)$/.test(label)) {
+        due = /^[-–—]$/.test(value) ? '' : value;
+        dueAt = readAssignmentDeadline(cell, due);
+      }
     }
 
     let grade = '';
@@ -416,9 +456,11 @@
         }
       }
     }
+    const activityDates = dueAt === null ? readActivityDates(doc) : null;
     return {
       status: status || fallbackStatus,
-      due: due || readActivityDates(doc).due,
+      due: due || activityDates?.due || '',
+      dueAt: dueAt ?? activityDates?.dueAt ?? null,
       kind: kind === 'unknown' ? statusLabels.get(fallbackStatus) || kind : kind,
       graded,
       grade
@@ -443,6 +485,7 @@
     const origin = new URL(baseUrl).origin;
     const entries = new Map();
     const courseList = [...courses];
+    const scannedCourseIds = [];
     const previousById = new Map(previous.map((item) => [item.id, item]));
     const freshAfter = Date.now() - GRADED_CACHE_MAX_AGE_MS;
     const statusLabelsByLanguage = new Map();
@@ -471,11 +514,18 @@
         const indexUrl = new URL('/mod/assign/index.php', origin);
         indexUrl.searchParams.set('id', courseId);
         const index = await requestPage(indexUrl);
-        const assignments = parseAssignmentIndex(index, origin, course.name, await getStatusLabels(index)) ??
-          extractAssignments(await requestPage(courseUrl), origin, course.name);
-        for (const item of assignments) {
-          if (!entries.has(item.id)) entries.set(item.id, item);
+        let assignments = parseAssignmentIndex(index, origin, course.name, await getStatusLabels(index));
+        if (assignments === null) {
+          const coursePage = await requestPage(courseUrl);
+          assignments = extractAssignments(coursePage, origin, course.name);
+          if (!assignments.length && (!getMainContainer(coursePage) || !/^page-course-view(?:-|$)/.test(coursePage.body.id))) {
+            throw Error('Moodle course unavailable');
+          }
         }
+        for (const item of assignments) {
+          if (!entries.has(item.id)) entries.set(item.id, { ...item, courseId });
+        }
+        scannedCourseIds.push(courseId);
       } catch {
         fail++;
       } finally {
@@ -491,8 +541,8 @@
       try {
         const cached = previousById.get(item.id);
         if (cached?.graded && cached.kind === 'submitted' && cached.url === item.url && cached.checkedAt >= freshAfter) {
-          const { status, due, kind, graded, grade, checkedAt } = cached;
-          Object.assign(item, { status, due, kind, graded, grade, checkedAt });
+          const { status, due, dueAt, kind, graded, grade, checkedAt } = cached;
+          Object.assign(item, { status, due, dueAt, kind, graded, grade, checkedAt });
         } else {
           const doc = await requestPage(item.url);
           const detail = parseAssignmentStatus(doc, await getStatusLabels(doc));
@@ -513,7 +563,7 @@
       }
     }, isPaused);
     if (isPaused()) return { retryAt: scanRetryAt };
-    return { list, fail };
+    return { list, fail, scannedCourseIds };
   }
 
   globalThis.__HUI_PARSER__ = {
@@ -535,6 +585,7 @@
     inspectActivity,
     inspectSection,
     loadAssignmentTiming,
+    parseAssignmentDeadline,
     scanAssignments
   };
 })();

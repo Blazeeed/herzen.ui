@@ -562,7 +562,82 @@
 
   const CARD_COLORS = ['#a8bbf5', '#c6f68d', '#e6bc95', '#d4b8ef'];
 
-  function courseTile(c, { onFavoriteToggle, onCompleteToggle, enrolled = true, highlightEnrollment = false } = {}) {
+  function courseIdsByName() {
+    const byName = new Map();
+    for (const course of courses.values()) {
+      byName.set(course.name, byName.has(course.name) ? null : course.id);
+    }
+    return byName;
+  }
+
+  function courseAssignmentProgress() {
+    const progress = new Map();
+    if (!taskCache) return progress;
+
+    const byName = courseIdsByName();
+    const emptyProgress = () => ({ total: 0, submitted: 0, unknown: false, next: null, dueAt: null });
+    const scanned = Array.isArray(taskCache.scannedCourseIds) ? taskCache.scannedCourseIds : [];
+    for (const id of scanned) progress.set(id, emptyProgress());
+
+    for (const task of taskCache.list) {
+      const id = task?.courseId ?? byName.get(task?.course);
+      if (!courses.has(id)) continue;
+      if (!progress.has(id)) progress.set(id, emptyProgress());
+      const summary = progress.get(id);
+      summary.total++;
+      if (task.kind === 'submitted') {
+        summary.submitted++;
+      } else if (task.kind === 'pending') {
+        const dueAt = task.dueAt ?? parser.parseAssignmentDeadline(task.due);
+        if (!summary.next || (dueAt ?? Infinity) < (summary.dueAt ?? Infinity) ||
+            (dueAt === null && !summary.next.due && task.due)) {
+          summary.next = task;
+          summary.dueAt = dueAt;
+        }
+      } else {
+        summary.unknown = true;
+      }
+    }
+    return progress;
+  }
+
+  function orderCourseCards(list, progress) {
+    function priority(course) {
+      if (!courses.has(course.id)) return 4;
+      const summary = progress.get(course.id);
+      if (summary?.next) return summary.dueAt === null ? 1 : 0;
+      return !summary || summary.unknown ? 2 : 3;
+    }
+
+    return list.sort((a, b) => priority(a) - priority(b) ||
+      (progress.get(a.id)?.dueAt ?? Infinity) - (progress.get(b.id)?.dueAt ?? Infinity) ||
+      Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || a.name.localeCompare(b.name, 'ru'));
+  }
+
+  function renderCourseProgress(progress) {
+    const section = el('div', 'hui-course-progress');
+    if (!progress?.total) {
+      section.append(el('small', '', progress ? 'Заданий нет' : 'Задания ещё не проверены'));
+      return section;
+    }
+
+    section.append(el('small', '', `Сдано ${progress.submitted} из ${progress.total}`));
+    if (progress.next) {
+      const overdue = progress.dueAt !== null && progress.dueAt < Date.now();
+      const label = overdue ? 'Просроченное задание' : progress.dueAt !== null ? 'Ближайшее задание' : 'Несданное задание';
+      const next = link(progress.next.name, progress.next.url, 'hui-course-next-task');
+      const date = /^[-–—]+$/.test(progress.next.due) ? '' : progress.next.due;
+      const deadline = date || (progress.dueAt === null ? '' : new Date(progress.dueAt).toLocaleString('ru-RU'));
+      const due = deadline ? 'Срок сдачи · ' + deadline : 'Срок не указан';
+      section.append(el('small', '', label), next,
+        el('span', `hui-task-chip ${overdue ? 'hui-task-unavailable' : 'hui-task-deadline'}`, due));
+    } else if (progress.unknown) {
+      section.append(el('small', '', 'Статус части заданий не подтверждён'));
+    }
+    return section;
+  }
+
+  function courseTile(c, { onFavoriteToggle, onCompleteToggle, enrolled = true, highlightEnrollment = false, progress } = {}) {
     const tile = el('article', 'hui-tile');
     const needsEnrollment = highlightEnrollment && !enrolled;
     if (needsEnrollment) tile.classList.add('hui-course-not-enrolled');
@@ -574,6 +649,10 @@
     a.append(banner, el('strong', '', c.name), el('small', 'hui-open', 'Открыть курс ↗'));
     tile.append(a);
     if (!enrolled) return tile;
+    if (progress !== undefined) {
+      tile.classList.add('hui-tile-with-progress');
+      tile.append(renderCourseProgress(progress));
+    }
 
     const star = btn(
       '',
@@ -629,8 +708,9 @@
         }))
           .then((result) => {
             if (result.retryAt) return result.retryAt;
-            taskCache = { list: result.list, fail: result.fail, time: new Date().toLocaleString('ru-RU') };
+            taskCache = { list: result.list, fail: result.fail, scannedCourseIds: result.scannedCourseIds, time: new Date().toLocaleString('ru-RU') };
             saveStore('taskCache', taskCache);
+            refreshCourseView?.();
           })
           .finally(() => {
             scanPromise = null;
@@ -642,7 +722,7 @@
           const retryTime = new Date(retryAt).toLocaleTimeString('ru-RU');
           msgEl.textContent = `Moodle временно ограничил запросы. Повтори после ${retryTime}.`;
         } else {
-          onDone();
+          onDone?.();
         }
       }
     } catch {
@@ -751,6 +831,17 @@
     own.id = 'hui-own-courses';
     const guide = favoritesMode ? null : createGuideCourses();
     const sources = new Map();
+    const scanTools = el('div', 'hui-course-scan');
+    const scanStatus = el('p', 'hui-scan-message');
+    scanStatus.setAttribute('role', 'status');
+    const current = generation;
+
+    function updateScanStatus() {
+      scanStatus.textContent = taskCache
+        ? `Задания обновлены ${taskCache.time}${taskCache.fail ? ` · Ошибок чтения курсов: ${taskCache.fail}` : ''}`
+        : 'Обнови задания, чтобы увидеть сроки и прогресс по курсам.';
+    }
+
     if (guide) {
       guide.panel.id = 'hui-guide-courses';
       const navigation = el('div', 'hui-course-sources');
@@ -778,7 +869,10 @@
         sources.set(id, button);
         navigation.append(button);
       }
-      content.append(navigation);
+      const scan = btn('Обновить задания', () => triggerScan(scan, scanStatus, current, updateScanStatus));
+      scanTools.append(scan, scanStatus);
+      updateScanStatus();
+      content.append(navigation, scanTools);
     }
     content.append(own);
     if (guide) content.append(guide.panel);
@@ -976,9 +1070,10 @@
         }
       }
 
-      const sorted = [...courses.values()].sort(
-        (a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || a.name.localeCompare(b.name, 'ru')
-      );
+      const sorted = [...courses.values()];
+      const progress = favoritesMode ? null : courseAssignmentProgress();
+      if (progress) orderCourseCards(sorted, progress);
+      else sorted.sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || a.name.localeCompare(b.name, 'ru'));
 
       const folderOptions = [['', 'Без папки'], ...folders.map((f) => [f.id, f.name])];
       const courseToFolder = new Map();
@@ -989,6 +1084,7 @@
       const frag = document.createDocumentFragment();
       for (const c of sorted) {
         const tile = courseTile(c, {
+          progress: progress ? progress.get(c.id) ?? null : undefined,
           onFavoriteToggle: () => {
             if (favoritesMode) updateVisibility();
           },
@@ -1033,6 +1129,7 @@
       for (const [id, button] of sources) button.setAttribute('aria-pressed', String(id === source));
       own.hidden = source !== 'own';
       guide.panel.hidden = !own.hidden;
+      scanTools.hidden = source === 'catalog';
       if (own.hidden) guide.show(source);
       else {
         guide.hide();
@@ -1043,6 +1140,7 @@
 
     refreshCourseView = () => {
       if (favoriteSummary) favoriteSummary.textContent = `${courses.size} курсов из твоего аккаунта Moodle`;
+      else updateScanStatus();
       if (own.hidden) guide.refresh();
       else rebuildView();
     };
@@ -1142,11 +1240,18 @@
 
     function refresh() {
       if (!data) return;
-      const searchText = mode === 'personal' ? personalSearch.value.trim().toLowerCase() : '';
+      const personalMode = mode === 'personal';
+      const searchText = personalMode ? personalSearch.value.trim().toLowerCase() : '';
       const matches = [...data.courses.values()].filter((course) => course.name.toLowerCase().includes(searchText));
+      const progress = personalMode ? courseAssignmentProgress() : null;
+      if (progress) orderCourseCards(matches, progress);
       const tiles = matches.map((course) => {
         const enrolledCourse = courses.get(course.id);
-        return courseTile(enrolledCourse || course, { enrolled: Boolean(enrolledCourse), highlightEnrollment: mode === 'personal' });
+        return courseTile(enrolledCourse || course, {
+          enrolled: Boolean(enrolledCourse),
+          highlightEnrollment: personalMode,
+          progress: progress ? progress.get(course.id) ?? null : undefined
+        });
       });
       grid.replaceChildren(...tiles);
       const hasCategories = mode === 'catalog' && data.categories.length > 0;
@@ -1201,19 +1306,17 @@
           }
           message.textContent = 'Ищем курсы в твоём расписании…';
         }
-        const found = await schedule.findPersonalGroup();
+        const result = await schedule.loadPersonalCourses();
         if (!isCurrent()) return;
-        signIn.hidden = !found.loginRequired;
-        if (found.loginRequired) {
+        signIn.hidden = !result.loginRequired;
+        if (result.loginRequired) {
           message.textContent = 'Войди в справочник, чтобы загрузить курсы из своего расписания.';
           return;
         }
-        if (!found.groupId) {
+        if (!result.groupId) {
           message.textContent = 'Справочник не нашёл твою группу.';
           return;
         }
-        const result = await schedule.loadScheduleCourses(found.groupId);
-        if (!isCurrent()) return;
         data = result;
         personalSearch.hidden = result.courses.size === 0;
         message.textContent = '';
@@ -1257,13 +1360,32 @@
   }
 
   function renderTasks() {
-    header('Задания', 'Список заданий Moodle по доступным курсам. Тесты и другие виды активности пока могут не учитываться.');
+    header('Задания', 'Задания из курсов, на которые ты записан в Moodle. Тесты и другие виды активности могут не учитываться.');
     const current = generation;
-    const tools = el('div', 'hui-tools');
+    const tools = el('div', 'hui-tools hui-task-filters');
     const msg = el('p', '', '');
     const list = el('div', 'hui-list');
 
+    const sourceFilter = el('select');
+    sourceFilter.setAttribute('aria-label', 'Источник курсов');
+    sourceFilter.append(new Option('Все мои курсы', 'all'), new Option('Из расписания в справочнике', 'guide'));
+    const courseFilter = el('select');
+    courseFilter.setAttribute('aria-label', 'Курс');
     const select = el('select');
+    select.setAttribute('aria-label', 'Статус задания');
+    const guideTools = el('div');
+    guideTools.hidden = true;
+    const guideMessage = el('p', 'hui-schedule-message');
+    guideMessage.setAttribute('role', 'status');
+    const retryGuide = btn('Повторить загрузку расписания', () => loadGuideCourses());
+    retryGuide.hidden = true;
+    const { form: signIn, submit: signInButton, password } = createGuideSignIn(loadGuideCourses);
+    guideTools.append(guideMessage, signIn, retryGuide);
+
+    let guideCourses = null;
+    let guideRequest = 0;
+    let selectedCourseId = '';
+    let idsByName = new Map();
     const statusReadError = 'Не удалось прочитать статус';
     const visibleTimings = new Map();
     let loadedTimings = new WeakSet();
@@ -1338,9 +1460,80 @@
       return task.statusReadFailed || task.status === statusReadError ? '' : task.status || '';
     }
 
+    function assignmentCourseId(task) {
+      return task.courseId ?? idsByName.get(task.course);
+    }
+
+    function enrolledTasks() {
+      return (taskCache?.list || []).filter((task) => task && courses.has(assignmentCourseId(task)));
+    }
+
+    function updateCourseFilter() {
+      const fromGuide = sourceFilter.value === 'guide';
+      const choices = [...courses.values()]
+        .filter((course) => !fromGuide || guideCourses?.has(course.id))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+      const selectionAvailable = choices.some((course) => course.id === selectedCourseId);
+      if ((!fromGuide || guideCourses) && !selectionAvailable) selectedCourseId = '';
+      courseFilter.replaceChildren(new Option('Все курсы', ''), ...choices.map((course) => {
+        const label = idsByName.get(course.name) === null ? `${course.name} · ${course.id}` : course.name;
+        return new Option(label, course.id);
+      }));
+      courseFilter.value = selectionAvailable ? selectedCourseId : '';
+      courseFilter.disabled = choices.length === 0;
+    }
+
+    async function loadGuideCourses(credentials) {
+      const request = ++guideRequest;
+      const isCurrent = () => generation === current && guideRequest === request;
+      guideCourses = null;
+      signIn.hidden = !credentials;
+      signInButton.disabled = true;
+      retryGuide.hidden = true;
+      guideMessage.textContent = credentials ? 'Входим в справочник…' : 'Загружаем курсы из твоего расписания…';
+      updateCourseFilter();
+      draw();
+
+      try {
+        if (credentials) {
+          const signedIn = await schedule.loginGuide(credentials);
+          if (!isCurrent()) return;
+          if (!signedIn) {
+            guideMessage.textContent = 'Не удалось войти в справочник. Проверь логин и пароль.';
+            return;
+          }
+          guideMessage.textContent = 'Загружаем курсы из твоего расписания…';
+        }
+        const result = await schedule.loadPersonalCourses();
+        if (!isCurrent()) return;
+        signIn.hidden = !result.loginRequired;
+        if (result.loginRequired) {
+          guideMessage.textContent = 'Войди в справочник, чтобы показать задания из своего расписания.';
+          return;
+        }
+        if (!result.groupId) {
+          guideMessage.textContent = 'Справочник не нашёл твою группу.';
+          retryGuide.hidden = false;
+          return;
+        }
+        guideCourses = result.courses;
+        guideMessage.textContent = result.failedViews ? 'Часть расписания не загрузилась. Список курсов может быть неполным.' : '';
+        retryGuide.hidden = !result.failedViews;
+        updateCourseFilter();
+        draw();
+      } catch {
+        if (isCurrent()) {
+          guideMessage.textContent = 'Не удалось загрузить курсы из твоего расписания.';
+          retryGuide.hidden = false;
+        }
+      } finally {
+        if (isCurrent()) signInButton.disabled = false;
+      }
+    }
+
     function updateFilters() {
       const previousFilter = select.value;
-      const tasks = taskCache?.list || [];
+      const tasks = enrolledTasks();
       const statuses = [...new Set(tasks.map(taskStatus))].filter(Boolean);
       statuses.sort((a, b) => a.localeCompare(b, 'ru'));
 
@@ -1358,28 +1551,41 @@
       select.value = filters.has(previousFilter) ? previousFilter : 'all';
     }
 
-    const refresh = btn('Сканировать курсы', () => triggerScan(refresh, msg, current, () => {
-      updateFilters();
-      draw();
-    }));
-    tools.append(refresh, select);
-    content.append(tools, msg, list);
+    const refresh = btn('Сканировать курсы', () => triggerScan(refresh, msg, current));
+    tools.append(refresh, sourceFilter, courseFilter, select);
+    content.append(tools, guideTools, msg, list);
 
     function draw() {
       timingObserver.disconnect();
       visibleTimings.clear();
       loadedTimings = new WeakSet();
       list.replaceChildren();
-      if (!taskCache) return;
-      msg.textContent = `Обновлено: ${taskCache.time}. Найдено: ${taskCache.list.length}. Курсов с ошибкой: ${taskCache.fail}.`;
+      const fromGuide = sourceFilter.value === 'guide';
+      if (fromGuide && !guideCourses) {
+        msg.textContent = '';
+        return;
+      }
+      if (fromGuide && courseFilter.disabled) {
+        msg.textContent = 'В расписании нет курсов, на которые ты записан в Moodle.';
+        return;
+      }
+      if (!taskCache) {
+        msg.textContent = 'Нажми «Сканировать курсы», чтобы получить актуальные данные.';
+        return;
+      }
+      const tasks = enrolledTasks();
       const filter = select.value;
-      const filtered = taskCache.list.filter((a) =>
-        filter === 'all' || filter === 'status:' + taskStatus(a) || (filter === 'graded' && a.graded)
-      );
+      const selectedCourse = courseFilter.value;
+      const filtered = tasks.filter((task) => {
+        const id = assignmentCourseId(task);
+        return (!fromGuide || guideCourses.has(id)) && (!selectedCourse || selectedCourse === id) &&
+          (filter === 'all' || filter === 'status:' + taskStatus(task) || (filter === 'graded' && task.graded));
+      });
+      msg.textContent = `Обновлено ${taskCache.time}. Показано ${filtered.length} из ${tasks.length}. Курсов с ошибкой — ${taskCache.fail}.`;
       for (const a of filtered) {
         const row = el('article', 'hui-item');
         const body = el('div');
-        body.append(link(a.name, a.url), el('small', '', a.course));
+        body.append(link(a.name, a.url), el('small', '', courses.get(assignmentCourseId(a))?.name || a.course));
         const timing = el('div', 'hui-task-timing');
         timing.dataset.assignmentUrl = a.url;
         timing.dataset.due = a.due || '';
@@ -1396,10 +1602,30 @@
       if (!list.children.length) list.append(el('p', '', 'Нет заданий в этом фильтре.'));
     }
 
+    sourceFilter.onchange = () => {
+      const fromGuide = sourceFilter.value === 'guide';
+      guideTools.hidden = !fromGuide;
+      if (fromGuide && !guideCourses) {
+        loadGuideCourses();
+      } else {
+        guideRequest++;
+        password.value = '';
+        updateCourseFilter();
+        draw();
+      }
+    };
+    courseFilter.onchange = () => {
+      selectedCourseId = courseFilter.value;
+      draw();
+    };
     select.onchange = draw;
-    updateFilters();
-    if (taskCache) draw();
-    else msg.textContent = 'Нажми «Сканировать курсы», чтобы получить актуальные данные.';
+    refreshCourseView = () => {
+      idsByName = courseIdsByName();
+      updateCourseFilter();
+      updateFilters();
+      draw();
+    };
+    refreshCourseView();
   }
 
   const scheduleCache = new Map();
@@ -1794,7 +2020,7 @@
     root.classList.add('hui-ready');
     window.addEventListener('hashchange', render);
 
-    if (courses.size > 0 || ['#hui-schedule', '#hui-courses'].includes(location.hash)) {
+    if (courses.size > 0 || ['#hui-schedule', '#hui-courses', '#hui-tasks'].includes(location.hash)) {
       render();
     } else {
       view = location.hash.replace('#hui-', '') || 'dashboard';
@@ -1849,7 +2075,7 @@
           render();
           return;
         }
-        if (!courses.size && !['schedule', 'courses'].includes(view)) {
+        if (!courses.size && !['schedule', 'courses', 'tasks'].includes(view)) {
           workspace.remove();
           if (toggleBtn) {
             toggleBtn.remove();
