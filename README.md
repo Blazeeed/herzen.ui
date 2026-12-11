@@ -6,6 +6,18 @@
 
 Персональное учебное пространство для Moodle РГПУ им. А. И. Герцена.
 
+## Скачать стабильную версию
+
+**herzen.ui 1.0.0 — Stable Release**
+
+[![Скачать herzen.ui 1.0](https://img.shields.io/badge/Скачать-herzen.ui%201.0.0-8ac44b?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Blazeeed/herzen.ui/raw/refs/heads/main/versions/herzen-ui-v1.0-release.zip)
+
+[Скачать ZIP напрямую](https://github.com/Blazeeed/herzen.ui/raw/refs/heads/main/versions/herzen-ui-v1.0-release.zip) · [Предыдущие версии](versions/) · [История изменений](CHANGELOG.md)
+
+Chrome / Edge · ZIP · Фирменная иконка hz
+
+После скачивания распакуйте архив и следуйте [инструкции установки](#установка).
+
 ## О проекте
 
 herzen.ui — неофициальное браузерное расширение, которое превращает привычный Moodle в более современное и удобное учебное пространство. Оно работает поверх существующего аккаунта и не заменяет сервер университета.
@@ -30,8 +42,6 @@ herzen.ui — неофициальное браузерное расширени
 5. Откройте [Moodle Герцена](https://moodle.herzen.spb.ru/my/) и авторизуйтесь как обычно.
 
 Для обновления отключите старую сборку, загрузите новую и обновите страницу Moodle.
-
-> Репозиторий инициализируется: исходники и ZIP-сборки ещё не опубликованы.
 
 ## Как это работает
 
